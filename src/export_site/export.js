@@ -14,7 +14,7 @@
   // a year (or 'undated') and a month (YYYY-MM) to narrow them to, or '' for any
   let year = '';
   let month = '';
-  // how many people show before More, the most photographed first
+  // how many people show before More when the export has no selected people
   const PEOPLE_SHOWN = 10;
   let allPeople = false;
   let shown = [];
@@ -48,16 +48,20 @@
     const people = element('people');
     // when every photo has everyone, such as with one person, there's nothing to narrow to
     people.hidden = data.people.every(person => person.photos === data.photos.length);
+    const limit = data.peopleShown || PEOPLE_SHOWN;
     const listed = data.people
       .map((person, number) => ({person, number}))
-      .filter(({number}, place) => allPeople || place < PEOPLE_SHOWN || chosen.has(number));
+      .filter(({number}, place) => allPeople || place < limit || chosen.has(number));
     const hidden = data.people.length - listed.length;
+    const showToggle = allPeople
+      ? data.people.some((_, number) => number >= limit && !chosen.has(number))
+      : hidden > 0;
     people.innerHTML = listed.map(({person, number}) => `
       <button type="button" class="person" data-person="${number}" aria-pressed="${chosen.has(number)}">
         ${person.face ? `<img src="${escape(base + person.face)}" alt="">` : '<span class="no-face" aria-hidden="true"></span>'}
         <span class="person-name">${escape(person.name)}</span>
         <span class="person-count">${person.photos.toLocaleString()}</span>
-      </button>`).join('') + (data.people.length > PEOPLE_SHOWN ? `
+      </button>`).join('') + (showToggle ? `
       <button type="button" class="more-people" aria-expanded="${allPeople}">${allPeople ? 'Fewer' : `${hidden.toLocaleString()} more`}</button>` : '');
   }
 

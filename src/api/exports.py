@@ -193,16 +193,29 @@ def _with_password(spec, password):
     return spec
 
 
-def create(title, photo_ids=None, files=JPEG, password='', zipped=True, publish=False, filters=None, description=None):
+def _selected_people(spec):
+    # people selected in the library filter for this export, shown first in its header
+    raw = spec.get('selected_people')
+    if not raw and isinstance(spec.get('filters'), dict):
+        raw = spec['filters'].get('person')
+    if not raw:
+        return []
+    names = [raw] if isinstance(raw, str) else list(raw)
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def create(title, photo_ids=None, files=JPEG, password='', zipped=True, publish=False, filters=None, description=None, selected_people=None):
     """
     An export of these photos, selected in the library, or of a whole list of them by its filters,
     which then takes in photos added to it later.  Its site names everyone in them.  With publish,
     it goes on R2 once it's made
     """
+    chosen_people = list(dict.fromkeys(name for name in (selected_people or []) if name)) if filters is None else []
     spec = _with_password({
         'slug': _make_slug(title),
         'title': title,
         **({'filters': filters, 'description': description} if filters is not None else {'photo_ids': list(photo_ids)}),
+        **({'selected_people': chosen_people} if chosen_people else {}),
         # whose photos it has, for exports once made from people, which can still be updated
         'names': [],
         'match': ANY,
@@ -239,7 +252,8 @@ def start(slug):
     else:
         photos = chosen_photos(spec['names'], spec['match'])
     # who the site names: the people an export was once made of, or else everyone named in its
-    # photos, those in the most first
+    # photos, with any people selected in the library filter shown first in the header
+    people_shown = None
     if spec['names']:
         names = spec['names']
         in_photos = people.names_in_photos(names)
@@ -247,7 +261,9 @@ def start(slug):
         _refresh_hidden_faces()
         in_photos = people.names_by_photo([photo['id'] for photo in photos])
         counts = Counter(name for found in in_photos.values() for name in found)
-        names = sorted(counts, key=lambda name: (-counts[name], name.casefold()))
+        selected = set(_selected_people(spec))
+        names = sorted(counts, key=lambda name: (name not in selected, -counts[name], name.casefold()))
+        people_shown = sum(1 for name in names if name in selected) or None
     spec.update(
         action='export',
         folder=folder(slug),
@@ -255,6 +271,7 @@ def start(slug):
         state='running',
         started=int(time.time()),
         people=_covers(names),
+        people_shown=people_shown,
         total=len(photos)
     )
     save_json(_spec_path(slug), spec)
@@ -330,7 +347,7 @@ def listing():
                 spec['state'] = 'interrupted'
             if this_one and status['running']:
                 spec['progress'] = {key: progress.get(key) for key in ('phase', 'done', 'total', 'failed', 'remaining_secs')}
-            for internal in ('people', 'folder', 'secret', 'salt', 'iterations', 'zip_signature', 'action'):
+            for internal in ('people', 'people_shown', 'folder', 'secret', 'salt', 'iterations', 'zip_signature', 'action'):
                 spec.pop(internal, None)
             # how many, rather than thousands of ids every few seconds
             spec['selected'] = len(spec.pop('photo_ids', None) or []) or None
