@@ -220,6 +220,31 @@ async def _set_scan_schedule(
     return scans.next_scan()
 
 
+@app.get("/api/hidden-tags")
+async def _hidden_tags_status():
+    return tags.hidden_status()
+
+
+@app.post("/api/hidden-tags/reveal")
+async def _reveal_hidden_tags():
+    if not tags.configured_hidden_tags():
+        raise HTTPException(status_code=404, detail="No hidden tags configured")
+    status = tags.reveal_hidden()
+    exif._load_hidden_tags(force_reload=True)
+    update_hidden_faces()
+    return status
+
+
+@app.post("/api/hidden-tags/hide")
+async def _hide_hidden_tags():
+    if not tags.configured_hidden_tags():
+        raise HTTPException(status_code=404, detail="No hidden tags configured")
+    status = tags.hide_now()
+    exif._load_hidden_tags(force_reload=True)
+    update_hidden_faces()
+    return status
+
+
 @app.get("/manage")
 async def _manage(request: Request):
     return templates.TemplateResponse(request=request, name="manage.html")
@@ -1188,6 +1213,10 @@ def check_photos_after_scan():
 async def check_photos_after_scans():
     while True:
         await asyncio.sleep(SCAN_RESULT_POLL_SECS)
+        try:
+            update_hidden_faces()
+        except Exception as e:
+            logger.warning(f"Can't update hidden faces: {e}")
         try:
             check_photos_after_scan()
         except Exception as e:
