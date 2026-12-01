@@ -1663,6 +1663,8 @@ class ExportRequest(ExportPassword):
     # the photos selected in the library, or else a whole list of them, by its filters
     photo_ids: list[str] = []
     filters: dict[str, str | list[str]] | None = None
+    # people selected in the library filter when exporting individual photos
+    selected_people: list[str] = []
     # to go on R2 as soon as it's made
     publish: bool = False
 
@@ -1736,9 +1738,11 @@ def _create_export(request: ExportRequest):
     title = ' '.join(request.title.split())
     if not title:
         raise HTTPException(status_code=422, detail="Give the export a name")
+    selected_people = [name for name in request.selected_people if name] if filters is None else []
     made = exports.create(
         title, request.photo_ids, request.files, request.password.strip(), request.zip, request.publish,
-        filters=filters, description=filters is not None and describe_list(filters)
+        filters=filters, description=filters is not None and describe_list(filters),
+        selected_people=selected_people
     )
     if made is None:
         raise HTTPException(status_code=409, detail="Another export is being made. Try again when it's finished.")

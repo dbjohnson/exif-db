@@ -1398,8 +1398,11 @@
         }
         const publish = document.getElementById('select-export-publish')?.checked || false;
         const photos = [...selected];
+        const selectedPeople = Array.isArray(FILTERS.person) ? FILTERS.person : FILTERS.person ? [FILTERS.person] : [];
         // a whole list goes by its filters, so its export also takes in photos added to it later
-        const which = wholeList ? {filters: FILTERS} : {photo_ids: photos.map(photo => photo.id)};
+        const which = wholeList
+          ? {filters: FILTERS}
+          : {photo_ids: photos.map(photo => photo.id), ...(selectedPeople.length ? {selected_people: selectedPeople} : {})};
         return run(async () => {
           const response = await fetch('/api/exports', {
             method: 'POST',

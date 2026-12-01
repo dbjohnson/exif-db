@@ -181,6 +181,7 @@ def _write_site(spec, root, content, shown, faces, kept):
             {'name': person['name'], 'face': face, 'photos': count}
             for person, face, count in zip(spec['people'], faces, counts)
         ],
+        **({'peopleShown': spec['people_shown']} if spec.get('people_shown') else {}),
         'photos': [
             {
                 'key': photo['key'],
