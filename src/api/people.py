@@ -405,9 +405,11 @@ def _named(name):
 
 def chosen_cover(name):
     row = _db().execute(
-        """
-        SELECT covers.face_id FROM covers JOIN names ON names.face_id = covers.face_id AND names.name = covers.name
-        WHERE covers.name = ?
+        f"""
+        SELECT covers.face_id FROM covers
+        JOIN names ON names.face_id = covers.face_id AND names.name = covers.name
+        JOIN faces ON faces.id = covers.face_id
+        WHERE covers.name = ? AND {SHOWN}
         """,
         (name,)
     ).fetchone()
@@ -463,7 +465,7 @@ def photo_faces(photo_id):
         FROM faces
         LEFT JOIN names ON names.face_id = faces.id
         LEFT JOIN covers ON covers.face_id = faces.id AND covers.name = names.name
-        WHERE faces.photo_id = ? AND ({USABLE} OR names.face_id IS NOT NULL)
+        WHERE faces.photo_id = ? AND ({USABLE} OR names.face_id IS NOT NULL) AND {SHOWN}
         """,
         (to_db(photo_id),)
     ).fetchall()
@@ -1325,30 +1327,50 @@ def untag_person(photo_ids, name):
 
 
 def known_names():
-    return [row[0] for row in _db().execute('SELECT DISTINCT name FROM names WHERE name <> ? ORDER BY name', (NOBODY,))]
+    return [
+        row[0]
+        for row in _db().execute(
+            f"""
+            SELECT DISTINCT names.name FROM names
+            JOIN faces ON faces.id = names.face_id
+            WHERE names.name <> ? AND {SHOWN}
+            ORDER BY names.name
+            """,
+            (NOBODY,)
+        )
+    ]
 
 
 def crop(face_id):
     """
     The path to a picture of a face, or None if there's no such face
     """
-    row = _db().execute('SELECT path, rotation, left, top, width, height FROM faces WHERE id = ?', (face_id,)).fetchone()
+    row = _db().execute(
+        f'SELECT path, rotation, left, top, width, height FROM faces WHERE id = ? AND {SHOWN}',
+        (face_id,)
+    ).fetchone()
     if row is None:
+        return None
+    path = from_db(row[0])
+    if exif.is_hidden_path(path):
         return None
     if not row[4]:
         # tagged by hand, so the whole photo is all there is
-        return thumbs.thumbnail(from_db(row[0]), row[1])
+        return thumbs.thumbnail(path, row[1])
     box = dict(zip(('Left', 'Top', 'Width', 'Height'), row[2:]))
-    return thumbs.face(from_db(row[0]), row[1], box, face_id)
+    return thumbs.face(path, row[1], box, face_id)
 
 
 def status():
     db = _db()
     return {
         **job.status(),
-        'scanned': db.execute('SELECT COUNT(*) FROM scanned').fetchone()[0],
-        'faces': db.execute(f'SELECT COUNT(*) FROM faces WHERE {USABLE}').fetchone()[0],
-        'named': db.execute('SELECT COUNT(*) FROM names WHERE name <> ?', (NOBODY,)).fetchone()[0]
+        'scanned': db.execute(f'SELECT COUNT(*) FROM scanned WHERE {SHOWN}').fetchone()[0],
+        'faces': db.execute(f'SELECT COUNT(*) FROM faces WHERE {USABLE} AND {SHOWN}').fetchone()[0],
+        'named': db.execute(
+            f'SELECT COUNT(*) FROM names JOIN faces ON faces.id = names.face_id WHERE names.name <> ? AND {SHOWN}',
+            (NOBODY,)
+        ).fetchone()[0]
     }
 
 

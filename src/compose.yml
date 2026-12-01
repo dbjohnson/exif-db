@@ -10,5 +10,7 @@ services:
       - TZ=America/Detroit
       - MAX_IMAGE_SIZE=2000
       - DEFAULT_NUM_IMAGES=20
+      # Comma-separated tag names to hide completely from view until removed
+      # - HIDE_TAGS=photo scan
     working_dir: /src/app
     command: uvicorn api:app --workers 2 --host 0.0.0.0 --port 8000

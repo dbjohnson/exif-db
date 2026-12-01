@@ -51,19 +51,25 @@ def _locations():
     the file says, and so does saying it has none
     """
     # the index too, which says which file each photo given a place by hand is
-    stamp = exif._file_stamps(LOCATIONS_CSV, exif.LOCATIONS_SET_CSV, exif.EXIF_CSV)
+    exif._with_status()
+    hidden = exif.hidden_paths()
+    stamp = (exif._file_stamps(LOCATIONS_CSV, exif.LOCATIONS_SET_CSV, exif.EXIF_CSV), exif.photo_tags.stamp())
     if _cache.get('locations_stamp') != stamp:
         located = {}
         read = set()
         if os.path.exists(LOCATIONS_CSV):
             with open(LOCATIONS_CSV, newline='', encoding='utf-8', errors='surrogateescape') as fh:
                 for row in csv.DictReader(fh):
+                    if row['SourceFile'] in hidden:
+                        continue
                     read.add(row['SourceFile'])
                     # a row cut short by a crash has no place to go on either
                     if row.get('lat') and row.get('country') is not None:
                         located[row['SourceFile']] = row
         own = dict(located)
         for path, value in exif.locations_set().items():
+            if path in hidden:
+                continue
             read.add(path)
             point = _point(value)
             if point is None:
