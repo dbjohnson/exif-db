@@ -294,16 +294,67 @@
         refreshDuplicates();
       }
 
+      function renderHiddenTags(status) {
+        const section = document.getElementById('hidden-tags-section');
+        section.hidden = !status.configured;
+        if (!status.configured) {
+          return;
+        }
+        const state = document.getElementById('hidden-tags-state');
+        if (status.revealed && status.revealed_until) {
+          const until = new Date(status.revealed_until * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+          state.textContent = `Showing until ${until} (${formatRemaining(status.remaining_secs)})`;
+        } else {
+          state.textContent = 'Hidden';
+        }
+        const revealButton = document.getElementById('hidden-tags-reveal');
+        revealButton.textContent = status.revealed ? `Extend ${status.duration_hours} hours` : `Show for ${status.duration_hours} hours`;
+        revealButton.disabled = false;
+        document.getElementById('hidden-tags-hide').disabled = !status.revealed;
+      }
+
+      async function refreshHiddenTags() {
+        try {
+          const response = await fetch('/api/hidden-tags');
+          if (!response.ok) {
+            throw new Error('Status: ' + response.status);
+          }
+          renderHiddenTags(await response.json());
+        } catch (error) {
+          showError(`Couldn't load hidden tags status: ${error.message}`);
+        }
+      }
+
+      async function sendHiddenTags(action) {
+        showError('');
+        try {
+          const response = await fetch(`/api/hidden-tags/${action}`, {method: 'POST'});
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(typeof body.detail === 'string' ? body.detail : 'Status: ' + response.status);
+          }
+          renderHiddenTags(await response.json());
+          refresh();
+          refreshFaces();
+          refreshPeople();
+          refreshDuplicates();
+        } catch (error) {
+          showError(`Couldn't update hidden tags: ${error.message}`);
+        }
+      }
+
       window.addEventListener('DOMContentLoaded', () => {
         refresh();
         refreshTrash();
         refreshFaces();
         refreshDuplicates();
         refreshPeople();
+        refreshHiddenTags();
         setInterval(refresh, 2000);
         setInterval(refreshPeople, 5000);
         setInterval(refreshFaces, 5000);
         setInterval(refreshDuplicates, 5000);
+        setInterval(refreshHiddenTags, 5000);
       });
     </script>
   </head>
@@ -376,6 +427,17 @@
         <a class="link-button" href="/exports">Exports</a>
       </div>
       <p class="hint">Photos selected in the library, copied into a folder by year and month with a website for looking through them, which can be published on Cloudflare R2 or shared on any other static host. Make one with Export in the selection bar.</p>
+
+      <div id="hidden-tags-section" hidden>
+        <h2>Hidden tags</h2>
+        <div class="actions">
+          <span id="hidden-tags-state" class="trash-summary">Loading…</span>
+          <button id="hidden-tags-reveal" onclick="sendHiddenTags('reveal')" disabled>Show for 3 hours</button>
+          <button id="hidden-tags-hide" onclick="sendHiddenTags('hide')" disabled>Hide now</button>
+        </div>
+        <p class="hint">Shows tags listed in HIDE_TAGS and their photos for 3 hours, then hides them again automatically.</p>
+      </div>
+
       <h2>Run</h2>
       <div class="actions">
         <button id="scan" onclick="send('/api/scan', 'POST')" disabled>Scan for new files</button>

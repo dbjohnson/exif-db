@@ -2,14 +2,18 @@
 Tags given to photos by hand, each of which the library shows as a folder.  Kept in a SQLite file in
 the storage volume, by photo id, so that a tag stays with a photo whichever copy of it is kept.
 """
+import json
 import os
 import sqlite3
 import threading
 import time
 
 from api.people_db import from_db, to_db
+from api.worklog import save_json
 
 PATH = os.getenv('TAGS_DB', '/storage/tags.db')
+HIDDEN_STATE = '/storage/hidden_tags.json'
+REVEAL_SECS = 3 * 3600
 SCHEMA = """
     -- every tag, including those with no photos yet
     CREATE TABLE IF NOT EXISTS tags (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -36,13 +40,67 @@ def _db():
     return _local.connection
 
 
-def hidden_tags():
+def configured_hidden_tags():
     """
-    Tag names listed in HIDE_TAGS, separated by commas.  Photos with any of these tags, and the
-    tags themselves, are hidden throughout the app until the config no longer lists them
+    Tag names listed in HIDE_TAGS, separated by commas, preserving display case
     """
     raw = os.getenv('HIDE_TAGS', '')
-    return frozenset(part.strip().casefold() for part in raw.split(',') if part.strip())
+    return [part.strip() for part in raw.split(',') if part.strip()]
+
+
+def _configured_hidden_set():
+    return frozenset(name.casefold() for name in configured_hidden_tags())
+
+
+def revealed_until():
+    try:
+        with open(HIDDEN_STATE) as fh:
+            value = json.load(fh).get('revealed_until', 0)
+        return float(value) if value else 0.0
+    except (FileNotFoundError, ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def is_revealed():
+    if not _configured_hidden_set():
+        return False
+    until = revealed_until()
+    return until > time.time()
+
+
+def reveal_hidden(seconds=REVEAL_SECS):
+    until = int(time.time()) + int(seconds)
+    save_json(HIDDEN_STATE, {'revealed_until': until})
+    return hidden_status()
+
+
+def hide_now():
+    save_json(HIDDEN_STATE, {'revealed_until': 0})
+    return hidden_status()
+
+
+def hidden_status():
+    configured = configured_hidden_tags()
+    now = time.time()
+    until = revealed_until() if configured else 0.0
+    revealed = bool(configured) and until > now
+    return {
+        'configured': bool(configured),
+        'tags': configured,
+        'revealed': revealed,
+        'revealed_until': int(until) if revealed else None,
+        'remaining_secs': max(0, int(until - now)) if revealed else 0,
+        'duration_hours': REVEAL_SECS // 3600
+    }
+
+
+def hidden_tags():
+    """
+    Tag names currently hidden: those in HIDE_TAGS unless temporarily revealed from /manage
+    """
+    if is_revealed():
+        return frozenset()
+    return _configured_hidden_set()
 
 
 def is_hidden(name):
@@ -50,9 +108,9 @@ def is_hidden(name):
 
 
 def stamp():
-    # changes whenever tags.db or HIDE_TAGS does, including writes still in SQLite's WAL file
-    parts = [os.getenv('HIDE_TAGS', '')]
-    for path in (PATH, f"{PATH}-wal"):
+    # changes whenever tags.db, HIDE_TAGS, or reveal state does, including automatic expiry
+    parts = [os.getenv('HIDE_TAGS', ''), '1' if is_revealed() else '0']
+    for path in (PATH, f"{PATH}-wal", HIDDEN_STATE):
         if os.path.exists(path):
             stat = os.stat(path)
             parts.append(f"{stat.st_mtime_ns}-{stat.st_size}")
@@ -61,18 +119,26 @@ def stamp():
     return ':'.join(parts)
 
 
-def hidden_photo_ids():
-    hidden = sorted(hidden_tags())
-    if not hidden:
+def _photo_ids_for_tags(tag_names):
+    names_list = sorted(tag_names)
+    if not names_list:
         return set()
-    marks = ','.join('?' * len(hidden))
+    marks = ','.join('?' * len(names_list))
     return {
         from_db(row[0])
         for row in _db().execute(
-            f'SELECT DISTINCT photo_id FROM photo_tags WHERE LOWER(tag) IN ({marks})',
-            hidden
+            f'SELECT DISTINCT photo_id FROM photo_tags WHERE TRIM(LOWER(tag)) IN ({marks})',
+            names_list
         )
     }
+
+
+def configured_hidden_photo_ids():
+    return _photo_ids_for_tags(_configured_hidden_set())
+
+
+def hidden_photo_ids():
+    return _photo_ids_for_tags(hidden_tags())
 
 
 def names():

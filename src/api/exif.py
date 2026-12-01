@@ -95,8 +95,8 @@ _log_sizes = {}
 # deleted paths that were left out when the index was last loaded
 _left_out_of_index = set()
 _hidden_tags_stamp = None
-# immutable snapshot of paths hidden by HIDE_TAGS, safe to read from worker threads
-_hidden_paths = frozenset()
+# immutable snapshot of paths carrying configured HIDE_TAGS, safe to read from worker threads
+_configured_hidden_paths = frozenset()
 
 
 def load_csv(force_reload=False):
@@ -177,33 +177,34 @@ def load_csv(force_reload=False):
 
 
 def _load_hidden_tags(force_reload=False):
-    global _hidden_tags_stamp, _hidden_paths
+    global _hidden_tags_stamp, _configured_hidden_paths
     stamp = photo_tags.stamp()
     if not force_reload and stamp == _hidden_tags_stamp:
         return
-    hidden_ids = sorted(photo_tags.hidden_photo_ids())
+    configured_ids = sorted(photo_tags.configured_hidden_photo_ids())
+    has_files = db.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'photo_files'").fetchone()
+    if configured_ids and has_files:
+        rows = db.execute(
+            "SELECT SourceFile FROM photo_files WHERE photo_id IN (SELECT UNNEST(?::VARCHAR[]))",
+            [configured_ids]
+        ).fetchall()
+        _configured_hidden_paths = frozenset(row[0] for row in rows)
+    else:
+        _configured_hidden_paths = frozenset()
+    hidden_ids = [] if photo_tags.is_revealed() else configured_ids
     if hidden_ids:
         db.execute("CREATE OR REPLACE TABLE hidden_tag_photos AS SELECT UNNEST(?::VARCHAR[]) AS photo_id", [hidden_ids])
-        has_files = db.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'photo_files'").fetchone()
-        if has_files:
-            rows = db.execute(
-                "SELECT SourceFile FROM photo_files WHERE photo_id IN (SELECT photo_id FROM hidden_tag_photos)"
-            ).fetchall()
-            _hidden_paths = frozenset(row[0] for row in rows)
-        else:
-            _hidden_paths = frozenset()
     else:
         db.execute("CREATE OR REPLACE TABLE hidden_tag_photos (photo_id VARCHAR)")
-        _hidden_paths = frozenset()
     _hidden_tags_stamp = stamp
 
 
 def hidden_paths():
-    return _hidden_paths
+    return frozenset() if photo_tags.is_revealed() else _configured_hidden_paths
 
 
 def is_hidden_path(path):
-    return path in _hidden_paths
+    return not photo_tags.is_revealed() and path in _configured_hidden_paths
 
 
 def is_hidden_id(photo_id):
