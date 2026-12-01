@@ -190,6 +190,7 @@ button:disabled {
 .people input[type="text"],
 .person-edit input[type="text"],
 .viewer-face-editor input[type="text"],
+.viewer-face-editor select,
 .viewer-tagging input[type="text"],
 .new-tag input[type="text"],
 .select-bar input[type="text"],
@@ -1809,8 +1810,33 @@ button:disabled {
   margin-top: 8px;
 }
 
+.viewer-face-suggestions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.viewer-face-suggestions[hidden] {
+  display: none;
+}
+
+.viewer-face-editor select {
+  flex: none;
+  width: 170px;
+  max-width: 100%;
+}
+
+.viewer-face-new-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
 .viewer-face-editor input[type="text"] {
-  flex: 1 1 140px;
+  flex: none;
+  width: 140px;
   min-width: 0;
 }
 
@@ -1825,6 +1851,23 @@ button:disabled {
   font-size: var(--control-font);
 }
 
+.viewer-face-editor .face-suggestion {
+  gap: 6px;
+  padding: 0 10px 0 4px;
+  border-color: var(--accent);
+}
+
+.viewer-face-editor .face-suggestion:not(:has(img)) {
+  padding-left: 10px;
+}
+
+.viewer-face-editor .face-suggestion img {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-tile);
+  object-fit: cover;
+}
+
 /* who's here without a face, and tags, under a photo's faces */
 .viewer-tagging {
   display: flex;
@@ -1835,8 +1878,9 @@ button:disabled {
 }
 
 .viewer-tagging input[type="text"] {
-  flex: 1 1 120px;
-  min-width: 0;
+  flex: 0 1 160px;
+  max-width: 180px;
+  min-width: 110px;
 }
 
 .viewer-tag-list {

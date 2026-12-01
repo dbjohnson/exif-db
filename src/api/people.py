@@ -15,7 +15,7 @@ import numpy as np
 
 from api import exif, people_db, thumbs
 from api.jobs import Job
-from api.people_db import from_db, to_db
+from api.people_db import embedding_from_db, from_db, to_db
 
 logger = logging.getLogger('uvicorn.error')
 job = Job('people', 'find_people.py')
@@ -452,7 +452,88 @@ def set_cover(name, face_id):
     return previous
 
 
-def photo_faces(photo_id):
+def _person_prototypes():
+    """
+    Normalized mean embedding for each known person's face clusters, cached until names or hidden
+    photos change.  Keeping one vector per (person, cluster) preserves matches across ages
+    """
+    stamp = _stamp()
+    cached = _cache.get('prototypes')
+    if cached and cached['stamp'] == stamp:
+        return cached['names'], cached['vectors']
+    rows = _db().execute(
+        f"""
+        SELECT names.name, faces.cluster, faces.id, faces.embedding
+        FROM names JOIN faces ON faces.id = names.face_id
+        WHERE names.name <> ? AND faces.width > 0 AND faces.embedding IS NOT NULL AND {SHOWN}
+        """,
+        (NOBODY,)
+    ).fetchall()
+    sums = {}
+    for name, cluster, fid, emb in rows:
+        vec = embedding_from_db(emb)
+        key = (name, cluster) if cluster is not None else (name, f'face:{fid}')
+        if key in sums:
+            sums[key] += vec
+        else:
+            sums[key] = vec.copy()
+    names_list, vecs = [], []
+    for (name, _), total in sums.items():
+        length = float(np.linalg.norm(total))
+        if length > 0:
+            names_list.append(name)
+            vecs.append(total / length)
+    matrix = np.stack(vecs).astype(np.float32) if vecs else np.empty((0, people_db.EMBEDDING_SIZE), dtype=np.float32)
+    _cache['prototypes'] = {'stamp': stamp, 'names': names_list, 'vectors': matrix}
+    return names_list, matrix
+
+
+def _suggestions_for(rows, limit=3, min_similarity=0.15):
+    """
+    Up to limit best-matching known people for each face row, excluding anyone already named on
+    another face in the same photo, this face's own name, and any name refused for this face
+    """
+    proto_names, proto_matrix = _person_prototypes()
+    if not len(proto_names) or not rows:
+        return {}
+    face_ids = [row[0] for row in rows]
+    marks = ','.join('?' * len(face_ids))
+    refused = {}
+    for fid, name in _db().execute(f'SELECT face_id, name FROM not_person WHERE face_id IN ({marks})', face_ids):
+        refused.setdefault(fid, set()).add(name)
+    in_photo = {row[6] for row in rows if row[6] and row[6] != NOBODY}
+    covers = {}
+    found = {}
+    for row in rows:
+        fid, _, _, width, _, _, current_name, _, tagged, emb = row
+        if tagged or not width or emb is None:
+            found[fid] = []
+            continue
+        vec = embedding_from_db(emb)
+        length = float(np.linalg.norm(vec))
+        if length <= 0:
+            found[fid] = []
+            continue
+        sims = proto_matrix @ (vec / length)
+        excluded = (in_photo - ({current_name} if current_name else set())) | refused.get(fid, set())
+        if current_name:
+            excluded = excluded | {current_name}
+        best = {}
+        for name, score in zip(proto_names, sims):
+            if name in excluded:
+                continue
+            val = float(score)
+            if val >= min_similarity and val > best.get(name, -1.0):
+                best[name] = val
+        top = sorted(best, key=best.get, reverse=True)[:limit]
+        for name in top:
+            if name not in covers:
+                covers[name] = cover_face(name)
+        found[fid] = [{'name': name, 'cover': covers[name]} for name in top]
+    return found
+
+
+def photo_faces(photo_id, include_suggestions=False):
     """
     The faces found in a photo, where they are and who they're said to be.  name is None for a face
     that hasn't been decided on, and NOBODY for one that was skipped.  A box is a fraction of the
@@ -461,7 +542,7 @@ def photo_faces(photo_id):
     """
     rows = _db().execute(
         f"""
-        SELECT faces.id, left, top, width, height, rotation, names.name, covers.face_id IS NOT NULL, {TAGGED}
+        SELECT faces.id, left, top, width, height, rotation, names.name, covers.face_id IS NOT NULL, {TAGGED}, faces.embedding
         FROM faces
         LEFT JOIN names ON names.face_id = faces.id
         LEFT JOIN covers ON covers.face_id = faces.id AND covers.name = names.name
@@ -469,6 +550,7 @@ def photo_faces(photo_id):
         """,
         (to_db(photo_id),)
     ).fetchall()
+    suggestions = _suggestions_for(rows) if include_suggestions else {}
     return [
         {
             'id': face_id,
@@ -477,9 +559,10 @@ def photo_faces(photo_id):
             'name': name,
             'cover': bool(cover),
             # tagged by hand, with no box
-            'tagged': bool(tagged)
+            'tagged': bool(tagged),
+            **({'suggestions': suggestions.get(face_id, [])} if include_suggestions else {})
         }
-        for face_id, left, top, width, height, rotation, name, cover, tagged in rows
+        for face_id, left, top, width, height, rotation, name, cover, tagged, _ in rows
     ]
 
 
