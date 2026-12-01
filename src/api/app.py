@@ -1,5 +1,7 @@
 import asyncio
+import csv
 import gzip
+import io
 import os
 import datetime
 import hashlib
@@ -27,6 +29,10 @@ async def lifespan(app):
         people.carry_over_old_names()
     except Exception as e:
         logger.warning(f"Can't carry over old names: {e}")
+    try:
+        update_hidden_faces()
+    except Exception as e:
+        logger.warning(f"Can't update hidden faces: {e}")
     task = asyncio.create_task(check_photos_after_scans())
     yield
     task.cancel()
@@ -110,7 +116,7 @@ def look_query(photo):
 
 def library_path(path):
     normalized = os.path.normpath(path)
-    if not normalized.startswith(f"{exif.LIBRARY_ROOT}/"):
+    if not normalized.startswith(f"{exif.LIBRARY_ROOT}/") or exif.is_hidden_path(normalized):
         raise HTTPException(status_code=404)
     return normalized
 
@@ -180,9 +186,10 @@ async def _reload():
 
 @app.get("/api/scan")
 async def _scan_status():
+    indexed_photos = exif.count()
     return {
-        **scans.status(),
-        'indexed_photos': exif.count(),
+        **scans.status(hidden_paths=exif.hidden_paths()),
+        'indexed_photos': indexed_photos,
         'indexed_movies': len(movies.clips()),
         'reviews': exif.review_counts()
     }
@@ -321,10 +328,16 @@ async def _tags():
 
 @app.get("/api/exif")
 async def _exif(source_file: str):
+    exif.load_csv()
+    exif._load_hidden_tags()
     rows = exif.db.execute(
-        "SELECT * FROM exif WHERE SourceFile = ?",
+        """
+        SELECT * FROM exif
+        WHERE SourceFile = ?
+          AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
+        """,
         [source_file]
-    ).fetchdf().fillna('').to_dict(orient='records')
+    ).fetchdf().astype(object).fillna('').to_dict(orient='records')
     if not rows:
         raise HTTPException(status_code=404)
     return rows[0]
@@ -332,9 +345,32 @@ async def _exif(source_file: str):
 
 @app.get("/api/dump")
 async def _dump():
-    def iterfile():  #
-        with open(exif.EXIF_CSV, mode="rb") as fh:
-            yield from fh
+    exif.load_csv()
+    exif._load_hidden_tags()
+    hidden = exif.hidden_paths()
+
+    def iterfile():
+        if not hidden:
+            with open(exif.EXIF_CSV, mode="rb") as fh:
+                yield from fh
+            return
+        with open(exif.EXIF_CSV, mode="r", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            reader = csv.reader(fh)
+            header = next(reader, None)
+            if header is None:
+                return
+            source_col = header.index('SourceFile') if 'SourceFile' in header else 0
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(header)
+            yield buf.getvalue().encode('utf-8', errors='surrogateescape')
+            for row in reader:
+                if source_col < len(row) and row[source_col] in hidden:
+                    continue
+                buf.seek(0)
+                buf.truncate(0)
+                writer.writerow(row)
+                yield buf.getvalue().encode('utf-8', errors='surrogateescape')
 
     return StreamingResponse(
         iterfile(),
@@ -777,6 +813,7 @@ def timeline_page(request, title, filters, empty_hint=None, **context):
     date_months = timeline_months(undated_filters) if dates else months
     if dates and not months:
         empty_hint = "Nothing from then matches."
+    update_hidden_faces()
     return templates.TemplateResponse(
         request=request,
         name="library_month.html",
@@ -948,7 +985,7 @@ async def _library_undated():
     return RedirectResponse(url=f"/library?date={UNDATED_KEY}")
 
 
-@app.get("/library/{year}/{month}")
+@app.get("/library/{year:int}/{month:int}")
 async def _library_month(year: int, month: int):
     return RedirectResponse(url=f"/library?date={year:04d}-{month:02d}" if 1 <= month <= 12 else "/library")
 
@@ -1984,6 +2021,9 @@ async def _set_person_cover(choice: PersonCover):
 # what the viewer draws boxes from.  A query parameter, since a photo's id can hold anything
 @app.get("/api/photo-faces")
 async def _photo_faces(photo_id: str):
+    if exif.is_hidden_id(photo_id):
+        return []
+    update_hidden_faces()
     return people.photo_faces(photo_id)
 
 
@@ -2042,6 +2082,8 @@ async def _create_tag(tag: TagName):
 
 @app.get("/api/photo-tags")
 async def _photo_tags(photo_id: str):
+    if exif.is_hidden_id(photo_id):
+        return []
     return tags.of_photo(photo_id)
 
 
@@ -2093,6 +2135,7 @@ async def _people_comparing(kind: str, name: str):
 
 @app.get("/api/people/status")
 async def _people_status():
+    update_hidden_faces()
     return people.status()
 
 

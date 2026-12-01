@@ -36,11 +36,57 @@ def _db():
     return _local.connection
 
 
+def hidden_tags():
+    """
+    Tag names listed in HIDE_TAGS, separated by commas.  Photos with any of these tags, and the
+    tags themselves, are hidden throughout the app until the config no longer lists them
+    """
+    raw = os.getenv('HIDE_TAGS', '')
+    return frozenset(part.strip().casefold() for part in raw.split(',') if part.strip())
+
+
+def is_hidden(name):
+    return (name or '').strip().casefold() in hidden_tags()
+
+
+def stamp():
+    # changes whenever tags.db or HIDE_TAGS does, including writes still in SQLite's WAL file
+    parts = [os.getenv('HIDE_TAGS', '')]
+    for path in (PATH, f"{PATH}-wal"):
+        if os.path.exists(path):
+            stat = os.stat(path)
+            parts.append(f"{stat.st_mtime_ns}-{stat.st_size}")
+        else:
+            parts.append('')
+    return ':'.join(parts)
+
+
+def hidden_photo_ids():
+    hidden = sorted(hidden_tags())
+    if not hidden:
+        return set()
+    marks = ','.join('?' * len(hidden))
+    return {
+        from_db(row[0])
+        for row in _db().execute(
+            f'SELECT DISTINCT photo_id FROM photo_tags WHERE LOWER(tag) IN ({marks})',
+            hidden
+        )
+    }
+
+
 def names():
-    return [row[0] for row in _db().execute('SELECT name FROM tags ORDER BY name COLLATE NOCASE')]
+    hidden = hidden_tags()
+    return [
+        row[0]
+        for row in _db().execute('SELECT name FROM tags ORDER BY name COLLATE NOCASE')
+        if row[0].strip().casefold() not in hidden
+    ]
 
 
 def exists(name):
+    if is_hidden(name):
+        return False
     return _db().execute('SELECT 1 FROM tags WHERE name = ?', (name,)).fetchone() is not None
 
 
@@ -50,14 +96,21 @@ def create(name):
 
 
 def photo_ids(name):
+    if is_hidden(name):
+        return []
     return [from_db(row[0]) for row in _db().execute('SELECT photo_id FROM photo_tags WHERE tag = ?', (name,))]
 
 
 def of_photo(photo_id):
-    return [row[0] for row in _db().execute(
-        'SELECT tag FROM photo_tags WHERE photo_id = ? ORDER BY tag COLLATE NOCASE',
-        (to_db(photo_id),)
-    )]
+    hidden = hidden_tags()
+    return [
+        row[0]
+        for row in _db().execute(
+            'SELECT tag FROM photo_tags WHERE photo_id = ? ORDER BY tag COLLATE NOCASE',
+            (to_db(photo_id),)
+        )
+        if row[0].strip().casefold() not in hidden
+    ]
 
 
 def _tagged(name, ids):

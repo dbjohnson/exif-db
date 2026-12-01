@@ -3,6 +3,7 @@ import datetime
 
 import duckdb
 
+from api import tags as photo_tags
 from api.copies import HIDDEN as HIDDEN_DUPLICATE
 from api.worklog import append_log as _append_log
 
@@ -93,6 +94,9 @@ db = duckdb.connect(database=':memory:', read_only=False)
 _log_sizes = {}
 # deleted paths that were left out when the index was last loaded
 _left_out_of_index = set()
+_hidden_tags_stamp = None
+# immutable snapshot of paths hidden by HIDE_TAGS, safe to read from worker threads
+_hidden_paths = frozenset()
 
 
 def load_csv(force_reload=False):
@@ -169,6 +173,43 @@ def load_csv(force_reload=False):
         )
         db.execute("DROP TABLE scanned")
         db.execute("DROP TABLE raw_files")
+        _load_hidden_tags(force_reload=True)
+
+
+def _load_hidden_tags(force_reload=False):
+    global _hidden_tags_stamp, _hidden_paths
+    stamp = photo_tags.stamp()
+    if not force_reload and stamp == _hidden_tags_stamp:
+        return
+    hidden_ids = sorted(photo_tags.hidden_photo_ids())
+    if hidden_ids:
+        db.execute("CREATE OR REPLACE TABLE hidden_tag_photos AS SELECT UNNEST(?::VARCHAR[]) AS photo_id", [hidden_ids])
+        has_files = db.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'photo_files'").fetchone()
+        if has_files:
+            rows = db.execute(
+                "SELECT SourceFile FROM photo_files WHERE photo_id IN (SELECT photo_id FROM hidden_tag_photos)"
+            ).fetchall()
+            _hidden_paths = frozenset(row[0] for row in rows)
+        else:
+            _hidden_paths = frozenset()
+    else:
+        db.execute("CREATE OR REPLACE TABLE hidden_tag_photos (photo_id VARCHAR)")
+        _hidden_paths = frozenset()
+    _hidden_tags_stamp = stamp
+
+
+def hidden_paths():
+    return _hidden_paths
+
+
+def is_hidden_path(path):
+    return path in _hidden_paths
+
+
+def is_hidden_id(photo_id):
+    load_csv()
+    _load_hidden_tags()
+    return db.execute("SELECT 1 FROM hidden_tag_photos WHERE photo_id = ?", [photo_id]).fetchone() is not None
 
 
 def last_modified():
@@ -321,7 +362,9 @@ def photos_version():
     # fingerprints decide which recent photos count as one burst
     files = (EXIF_CSV, REVIEWS_CSV, FAVORITES_CSV, ROTATIONS_CSV, ENHANCED_CSV, DATES_CSV, DELETIONS_CSV, FINGERPRINTS_CSV)
     stats = [os.stat(path) if os.path.exists(path) else None for path in files]
-    return ':'.join(f"{stat.st_mtime_ns}-{stat.st_size}" if stat else '' for stat in stats)
+    parts = [f"{stat.st_mtime_ns}-{stat.st_size}" if stat else '' for stat in stats]
+    parts.append(photo_tags.stamp())
+    return ':'.join(parts)
 
 
 def _file_stamps(*paths):
@@ -358,6 +401,7 @@ def reset_reviews(datestring=''):
         SELECT photo_id
         FROM reviews LEFT JOIN {table} USING (photo_id)
         WHERE value <> ? AND (? OR DateTimeOriginal LIKE ?)
+        AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
         -- those weren't a decision about the photo, and starting over would bring them all back
         AND NOT (value = ? AND photo_id IN (SELECT photo_id FROM duplicates WHERE value = ?))
         """,
@@ -388,6 +432,7 @@ def _with_status():
     _load_log('dates', DATES_CSV)
     _load_log('locations_set', LOCATIONS_SET_CSV)
     _load_deletions()
+    _load_hidden_tags()
     return f"""
         (
             SELECT
@@ -404,6 +449,7 @@ def _with_status():
             LEFT JOIN enhanced USING (photo_id)
             LEFT JOIN dates USING (photo_id)
             WHERE exif.SourceFile NOT IN (SELECT photo_id FROM deletions)
+              AND exif.photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
         )
     """
 
@@ -608,6 +654,7 @@ def looks_by_path(paths):
             SELECT SourceFile, TRY_CAST(rotations.value AS INTEGER), COALESCE(enhanced.value = '{ENHANCED}', false)
             FROM photo_files LEFT JOIN rotations USING (photo_id) LEFT JOIN enhanced USING (photo_id)
             WHERE SourceFile IN (SELECT UNNEST(?::VARCHAR[]))
+              AND photo_files.photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
             """,
             [list(paths)]
         ).fetchall()
@@ -640,8 +687,13 @@ def deletion_times():
 def indexed(paths):
     # whether any of these files is in the index, deleted or not
     load_csv()
+    _load_hidden_tags()
     return db.execute(
-        "SELECT COUNT(*) > 0 FROM photo_files WHERE SourceFile IN (SELECT UNNEST(?::VARCHAR[]))",
+        """
+        SELECT COUNT(*) > 0 FROM photo_files
+        WHERE SourceFile IN (SELECT UNNEST(?::VARCHAR[]))
+          AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
+        """,
         [list(paths)]
     ).fetchone()[0]
 
@@ -670,8 +722,13 @@ def photos_with_ids(photo_ids, hidden=False):
 def file_sizes(photo_ids):
     # how big each photo's file was when it was last scanned, in bytes, by photo id
     load_csv()
+    _load_hidden_tags()
     return dict(db.execute(
-        "SELECT photo_id, TRY_CAST(FileSize AS BIGINT) FROM exif WHERE photo_id IN (SELECT UNNEST(?::VARCHAR[]))",
+        """
+        SELECT photo_id, TRY_CAST(FileSize AS BIGINT) FROM exif
+        WHERE photo_id IN (SELECT UNNEST(?::VARCHAR[]))
+          AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
+        """,
         [list(photo_ids)]
     ).fetchall())
 
@@ -682,8 +739,13 @@ def copies_of(path):
     the same screenshot backed up into two folders
     """
     load_csv()
+    _load_hidden_tags()
     rows = db.execute(
-        "SELECT SourceFile FROM photo_files WHERE photo_id IN (SELECT photo_id FROM photo_files WHERE SourceFile = ?)",
+        """
+        SELECT SourceFile FROM photo_files
+        WHERE photo_id IN (SELECT photo_id FROM photo_files WHERE SourceFile = ?)
+          AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
+        """,
         [path]
     ).fetchall()
     return [found for found, in rows] or [path]
@@ -784,7 +846,11 @@ def own_taken(photo_ids):
 def own_date(photo_id):
     # the date in the photo's file, whatever it's been given since
     load_csv()
-    row = db.execute("SELECT DateTimeOriginal FROM exif WHERE photo_id = ?", [photo_id]).fetchone()
+    _load_hidden_tags()
+    row = db.execute(
+        "SELECT DateTimeOriginal FROM exif WHERE photo_id = ? AND photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)",
+        [photo_id]
+    ).fetchone()
     return row[0] if row and row[0] != NO_DATE else None
 
 
@@ -808,7 +874,11 @@ def locations_set():
     """
     _with_status()
     return dict(db.execute(
-        "SELECT SourceFile, locations_set.value FROM exif JOIN locations_set USING (photo_id) WHERE locations_set.value IS NOT NULL"
+        """
+        SELECT SourceFile, locations_set.value FROM exif JOIN locations_set USING (photo_id)
+        WHERE locations_set.value IS NOT NULL
+          AND exif.photo_id NOT IN (SELECT photo_id FROM hidden_tag_photos)
+        """
     ).fetchall())
 
 
@@ -920,7 +990,7 @@ def shown_photos():
     What's in the library and not hidden, and something that stays the same until that changes
     """
     table = _with_status()
-    stamp = _file_stamps(EXIF_CSV, REVIEWS_CSV, DELETIONS_CSV)
+    stamp = f"{_file_stamps(EXIF_CSV, REVIEWS_CSV, DELETIONS_CSV)}|{photo_tags.stamp()}"
     return stamp, {row[0] for row in db.execute(f"SELECT photo_id FROM {table} WHERE review_status <> ?", [REJECTED]).fetchall()}
 
 

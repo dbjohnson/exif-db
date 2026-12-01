@@ -56,12 +56,22 @@ def _current():
         return None
 
 
-def log_tail(lines=15):
+def _log_mentions_hidden(line, hidden_paths):
+    match = re.search(r'========\s+(.+?)\s+\[\d+/\d+\]$', line)
+    if match:
+        return match[1] in hidden_paths
+    return any(path in line for path in hidden_paths)
+
+
+def log_tail(lines=15, hidden_paths=()):
     try:
         with open(LOG, 'rb') as fh:
             fh.seek(0, os.SEEK_END)
             fh.seek(max(0, fh.tell() - 8192))
-            return fh.read().decode(errors='replace').splitlines()[-lines:]
+            raw = fh.read().decode(errors='replace').splitlines()
+        if hidden_paths:
+            raw = [line for line in raw if not _log_mentions_hidden(line, hidden_paths)]
+        return raw[-lines:]
     except FileNotFoundError:
         return []
 
@@ -79,11 +89,12 @@ def last_result():
     return _read_json(RESULT)
 
 
-def status():
+def status(hidden_paths=()):
     is_running = running()
-    log = log_tail()
+    raw_log = log_tail()
+    log = log_tail(hidden_paths=hidden_paths) if hidden_paths else raw_log
     current = _current() if is_running else None
-    progress = _progress(log) if is_running else None
+    progress = _progress(raw_log) if is_running else None
     if progress and current:
         progress['remaining_secs'] = remaining_secs(current['started'], progress['done'], progress['total'])
     return {
