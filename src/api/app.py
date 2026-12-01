@@ -2053,7 +2053,7 @@ async def _photo_faces(photo_id: str):
     if exif.is_hidden_id(photo_id):
         return []
     update_hidden_faces()
-    return people.photo_faces(photo_id)
+    return people.photo_faces(photo_id, include_suggestions=True)
 
 
 class PhotoPeople(BaseModel):

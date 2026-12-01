@@ -928,6 +928,28 @@
         coverPhoto(document.getElementById('viewer-boxes'), document.getElementById('viewer-image'));
       }
 
+      function rememberKnownName(name) {
+        const clean = name.trim();
+        if (!clean) {
+          return;
+        }
+        const select = document.getElementById('viewer-face-select');
+        const options = Array.from(select.options).slice(1);
+        if (!options.some(option => option.value === clean)) {
+          const option = document.createElement('option');
+          option.value = clean;
+          option.textContent = clean;
+          const before = options.find(other => other.value.localeCompare(clean, undefined, {sensitivity: 'base'}) > 0);
+          select.insertBefore(option, before || null);
+        }
+        const datalist = document.getElementById('names');
+        if (datalist && !Array.from(datalist.options).some(option => option.value === clean)) {
+          const option = document.createElement('option');
+          option.value = clean;
+          datalist.append(option);
+        }
+      }
+
       function renderFaceEditor(faces) {
         const editor = document.getElementById('viewer-face-editor');
         const face = faces.find(other => other.id === chosenFace);
@@ -935,7 +957,30 @@
         if (!face) {
           return;
         }
-        document.getElementById('viewer-face-name').value = face.name || '';
+        const suggestionsBox = document.getElementById('viewer-face-suggestions');
+        const suggestions = (!face.tagged && face.suggestions) || [];
+        suggestionsBox.replaceChildren(...suggestions.map(suggestion => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'face-suggestion';
+          button.title = `Label as ${suggestion.name}`;
+          button.onclick = () => changeFaceName(suggestion.name);
+          if (suggestion.cover) {
+            const img = document.createElement('img');
+            img.src = `/api/face/${suggestion.cover}`;
+            img.alt = '';
+            img.loading = 'lazy';
+            button.append(img);
+          }
+          const label = document.createElement('span');
+          label.textContent = suggestion.name;
+          button.append(label);
+          return button;
+        }));
+        suggestionsBox.hidden = suggestions.length === 0;
+        const select = document.getElementById('viewer-face-select');
+        select.value = '';
+        document.getElementById('viewer-face-new').value = '';
         const clear = document.getElementById('viewer-face-clear');
         clear.hidden = face.name === null;
         // someone tagged by hand has no face to go back to Who is this?
@@ -1043,6 +1088,9 @@
           const {previous} = await (name === null
             ? postJson('/api/people/faces/clear', {face_ids: [faceId]})
             : postJson('/api/people/faces', {face_ids: [faceId], name}));
+          if (name && name.trim()) {
+            rememberKnownName(name);
+          }
           const said = name === null
             ? (face?.tagged ? `Took ${face.name} off this photo` : 'Name removed')
             : name ? `Named ${name.trim()}` : 'Skipped';
@@ -1061,9 +1109,19 @@
         }
       }
 
-      function saveFaceName() {
-        const typed = document.getElementById('viewer-face-name').value;
-        if (typed.trim()) {
+      function pickFaceName(select) {
+        const picked = select.value;
+        select.value = '';
+        if (picked) {
+          changeFaceName(picked);
+        }
+      }
+
+      function saveNewFaceName() {
+        const input = document.getElementById('viewer-face-new');
+        const typed = input.value.trim();
+        if (typed) {
+          input.value = '';
           changeFaceName(typed);
         }
       }
@@ -1858,8 +1916,8 @@
       });
 
       window.addEventListener('keydown', event => {
-        // typing a name, where arrows move through the text
-        if (event.target.closest?.('input')) {
+        // typing a name or choosing from a dropdown, where arrows move within the control
+        if (event.target.closest?.('input, select, textarea')) {
           return;
         }
         if (comparing) {
@@ -2238,11 +2296,20 @@
         <div id="viewer-people-list" class="viewer-people-list"></div>
         <div id="viewer-no-faces" class="people-hint" hidden>Nobody has been found or tagged in this photo.</div>
         <div id="viewer-face-editor" class="viewer-face-editor" hidden>
-          <input id="viewer-face-name" type="text" list="names" maxlength="80" placeholder="Name" aria-label="Name for this face" onkeydown="if (event.key === 'Enter') saveFaceName();" />
-          <button onclick="saveFaceName()">Save</button>
-          <button id="viewer-face-clear" onclick="changeFaceName(null)" title="This face goes back to Who is this?">Remove name</button>
-          <button id="viewer-face-skip" onclick="changeFaceName('')" title="Not someone worth naming">Skip</button>
-          <button id="viewer-face-cover" onclick="setFaceCover()" title="Show this face on this person's folder">Use as cover</button>
+          <div id="viewer-face-suggestions" class="viewer-face-suggestions" hidden></div>
+          <select id="viewer-face-select" aria-label="Choose a known person" onchange="pickFaceName(this)">
+            <option value="">Choose person…</option>
+            {% for known in known_names or [] %}
+            <option value="{{ known }}">{{ known }}</option>
+            {% endfor %}
+          </select>
+          <span class="viewer-face-new-group">
+            <input id="viewer-face-new" type="text" maxlength="80" placeholder="New person" aria-label="Create a new person" onkeydown="if (event.key === 'Enter') saveNewFaceName();" />
+            <button type="button" onclick="saveNewFaceName()">Add</button>
+          </span>
+          <button id="viewer-face-clear" type="button" onclick="changeFaceName(null)" title="This face goes back to Who is this?">Remove name</button>
+          <button id="viewer-face-skip" type="button" onclick="changeFaceName('')" title="Not someone worth naming">Skip</button>
+          <button id="viewer-face-cover" type="button" onclick="setFaceCover()" title="Show this face on this person's folder">Use as cover</button>
         </div>
         <div class="viewer-tagging">
           <input id="viewer-add-person" type="text" list="names" maxlength="80" placeholder="Add someone" aria-label="Add someone who's here, such as with their face turned away" title="Someone who's here, such as with their face turned away" onkeydown="if (event.key === 'Enter') addFromViewer('person');" />
