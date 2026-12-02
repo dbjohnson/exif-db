@@ -196,7 +196,7 @@
         return tile;
       }
 
-      // one month of the list, its movies newest first by day
+      // one month of the list, its days newest first and each day's movies in the order they were filmed
       function renderMonthClips(month, indices) {
         const content = document.createElement('div');
         let grid = null;
@@ -230,15 +230,25 @@
 
       async function monthClips(month) {
         const entry = months.get(month.key);
-        const indices = [];
-        if (entry) {
-          for (let index = entry.last; index >= entry.first; index--) {
-            if (!gone(clips[index])) {
-              indices.push(index);
-            }
-          }
+        if (!entry) {
+          return [];
         }
-        return indices;
+        // clips is already in filmed order; group consecutive clips by day, then put the newest day first
+        const days = [];
+        let lastDay = null;
+        for (let index = entry.first; index <= entry.last; index++) {
+          const clip = clips[index];
+          if (gone(clip)) {
+            continue;
+          }
+          const day = !clip.taken ? '' : clip.precision === 'month' ? month.key : clip.taken.slice(0, 10);
+          if (!days.length || day !== lastDay) {
+            days.push([]);
+            lastDay = day;
+          }
+          days[days.length - 1].push(index);
+        }
+        return days.reverse().flat();
       }
 
       function noteShowing() {
