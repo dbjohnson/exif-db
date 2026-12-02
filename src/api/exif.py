@@ -543,13 +543,13 @@ def review_counts(datestring='', recent=None):
 
 
 def _library_rows(where, params, hidden=False):
-    # hidden photos only appear if asked for
+    # hidden photos only appear if asked for; days are newest first and photos within a day are oldest first
     rows = db.execute(
         f"""
         SELECT photo_id, SourceFile, DateTimeOriginal, review_status, favorite, rotation, enhanced, date_assigned, raw_file
         FROM {_with_status()}
         WHERE ({where}) AND (review_status <> ? OR ?)
-        ORDER BY DateTimeOriginal DESC, photo_id
+        ORDER BY LEFT(DateTimeOriginal, 10) DESC, DateTimeOriginal ASC, photo_id
         """,
         [*params, REJECTED, hidden]
     ).fetchall()
@@ -1090,7 +1090,7 @@ def review_page(datestring, status, offset, limit, recent=None):
         f"""
         SELECT photo_id, SourceFile, DateTimeOriginal, review_status, rotation, enhanced FROM {table}
         WHERE {where} AND list_contains(?, review_status)
-        ORDER BY DateTimeOriginal DESC, photo_id
+        ORDER BY LEFT(DateTimeOriginal, 10) DESC, DateTimeOriginal ASC, photo_id
         LIMIT ? OFFSET ?
         """,
         [*filters, limit, offset]
@@ -1144,11 +1144,11 @@ def _review_queue_page(where, params, offset, limit):
                 *,
                 ROW_NUMBER() OVER tile AS position,
                 COUNT(*) OVER (PARTITION BY Model, burst, part) AS size,
-                MAX(DateTimeOriginal) OVER (PARTITION BY Model, burst, part) AS latest
+                MIN(DateTimeOriginal) OVER (PARTITION BY Model, burst, part) AS earliest
             FROM parts
             WINDOW tile AS (PARTITION BY Model, burst, part ORDER BY taken, photo_id)
         ), numbered AS MATERIALIZED (
-            SELECT *, DENSE_RANK() OVER (ORDER BY latest DESC, Model, burst, part) AS tile FROM members
+            SELECT *, DENSE_RANK() OVER (ORDER BY LEFT(earliest, 10) DESC, earliest ASC, Model, burst, part) AS tile FROM members
         )
     """
     def fetch(start):
@@ -1162,7 +1162,7 @@ def _review_queue_page(where, params, offset, limit):
                 Make IS NULL AND Model IS NULL AS no_camera
             FROM numbered
             WHERE tile > ? AND tile <= ?
-            ORDER BY tile, position DESC
+            ORDER BY tile, position ASC
             """,
             [*params, start, start + limit]
         ).fetchall()

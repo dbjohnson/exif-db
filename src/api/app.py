@@ -1448,11 +1448,13 @@ def photos_of_faces(faces):
 
 def faces_newest_first(faces, photos):
     """
-    (face, photo)s by when their photo was taken, newest first, with undated photos and any not in
-    the library last.  Faces from the same moment keep the order they came in.
+    (face, photo)s by when their photo was taken, newest day first and oldest first within a day,
+    with undated photos and any not in the library last.  Faces from the same moment keep the
+    order they came in.
     """
     taken = {photo['id']: photo['taken'] for photo in photos if photo_year(photo) != UNDATED_YEAR}
-    dated = sorted((pair for pair in faces if pair[1] in taken), key=lambda pair: taken[pair[1]], reverse=True)
+    dated = sorted((pair for pair in faces if pair[1] in taken), key=lambda pair: taken[pair[1]])
+    dated.sort(key=lambda pair: taken[pair[1]][:10], reverse=True)
     return dated + [pair for pair in faces if pair[1] not in taken]
 
 
