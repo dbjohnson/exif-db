@@ -173,8 +173,10 @@ def _place(path):
 def _covers(names):
     if not names:
         return []
-    covers = {person['name']: person['cover'] for person in people.named_people()}
-    return [{'name': name, 'face': covers.get(name) and people.face_box(covers[name])} for name in names]
+    return [
+        {'name': name, 'face': (face_id := people.cover_face(name)) and people.face_box(face_id)}
+        for name in names
+    ]
 
 
 def _secret(spec):
@@ -253,12 +255,12 @@ def start(slug):
         photos = chosen_photos(spec['names'], spec['match'])
     # who the site names: the people an export was once made of, or else everyone named in its
     # photos, with any people selected in the library filter shown first in the header
+    _refresh_hidden_faces()
     people_shown = None
     if spec['names']:
         names = spec['names']
         in_photos = people.names_in_photos(names)
     else:
-        _refresh_hidden_faces()
         in_photos = people.names_by_photo([photo['id'] for photo in photos])
         counts = Counter(name for found in in_photos.values() for name in found)
         selected = set(_selected_people(spec))

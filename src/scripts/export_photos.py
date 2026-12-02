@@ -62,11 +62,20 @@ def _same(path, data):
         return False
 
 
+def _write_bytes(path, data):
+    # left alone when it hasn't changed, so publishing sends nothing again
+    if _same(path, data):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(f"{path}.part", 'wb') as fh:
+        fh.write(data)
+    os.replace(f"{path}.part", path)
+
+
 def _copy_small(source, target):
     # a file of the site's own, left alone when it hasn't changed, so the zip needn't be made again
     with open(source, 'rb') as fh:
-        if not _same(target, fh.read()):
-            _copy(source, target)
+        _write_bytes(target, fh.read())
 
 
 def _exif(Image, photo):
@@ -138,16 +147,24 @@ def _site_copy(make, target):
 
 def _people_faces(thumbs, spec, content, kept):
     faces = []
-    for number, person in enumerate(spec['people']):
+    for person in spec['people']:
         face = person['face']
-        relative = f"site/people/{number}.jpg"
+        if not face:
+            faces.append(None)
+            continue
         try:
             if face['box']:
                 made = thumbs.face(face['path'], face['rotation'], face['box'], face['face_id'])
             else:
                 made = thumbs.thumbnail(face['path'], face['rotation'])
-            _copy_small(made, os.path.join(content, relative))
-            kept.add(os.path.join(content, relative))
+            with open(made, 'rb') as fh:
+                data = fh.read()
+            # named by what's in it, like the photos' copies, so changing a person's cover gives
+            # it a new address and browsers don't keep showing the old one
+            relative = f"site/people/{hashlib.sha1(data).hexdigest()[:16]}.jpg"
+            target = os.path.join(content, relative)
+            _write_bytes(target, data)
+            kept.add(target)
             faces.append(relative)
         except Exception:
             # such as nobody's face being found, only tagged by hand
@@ -157,12 +174,7 @@ def _people_faces(thumbs, spec, content, kept):
 
 def _write(path, text):
     # left alone when it's the same, as for _copy_small
-    if _same(path, text.encode('utf-8')):
-        return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(f"{path}.part", 'w', encoding='utf-8') as fh:
-        fh.write(text)
-    os.replace(f"{path}.part", path)
+    _write_bytes(path, text.encode('utf-8'))
 
 
 def _zip_name(spec):

@@ -768,9 +768,14 @@ NOTHING_COMPARED = {'matches': {}, 'tightness': {}}
 
 
 def _covers():
-    # the covers people have chosen, as long as the face is still theirs
+    # the covers people have chosen, as long as the face is still theirs and its photo is shown
     return dict(_db().execute(
-        'SELECT covers.name, covers.face_id FROM covers JOIN names ON names.face_id = covers.face_id AND names.name = covers.name'
+        f"""
+        SELECT covers.name, covers.face_id FROM covers
+        JOIN names ON names.face_id = covers.face_id AND names.name = covers.name
+        JOIN faces ON faces.id = covers.face_id
+        WHERE {SHOWN}
+        """
     ))
 
 
@@ -785,7 +790,7 @@ def _summary():
     db = _db()
     stamp = (
         _stamp(),
-        db.execute('SELECT COUNT(*), MAX(rowid) FROM covers').fetchone(),
+        tuple(db.execute('SELECT name, face_id FROM covers ORDER BY name')),
         db.execute('SELECT GROUP_CONCAT(name, char(0)) FROM family').fetchone()
     )
     with _summary_lock:
