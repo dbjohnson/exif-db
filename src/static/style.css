@@ -3037,20 +3037,11 @@ a.movie-tile {
 
 /* the tab or toggle that's on, like the page's own place in the menu */
 .people-tabs a[aria-current="page"],
-.people-map-bar button[aria-pressed="true"],
 .people-filter button[aria-pressed="true"],
 .person-edit button[aria-pressed="true"] {
   border-color: var(--border-strong);
   background: var(--selected);
   color: var(--text-strong);
-}
-
-.people-faces-views {
-  margin: 0 var(--page-margin) 8px;
-}
-
-.people-map-section {
-  padding-bottom: 8px;
 }
 
 .people-head {
@@ -3081,162 +3072,9 @@ a.movie-tile {
   outline-offset: -3px;
 }
 
-.people-map-threshold {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.people-map-threshold output {
-  min-width: 3ch;
-  color: var(--text-strong);
-  font-variant-numeric: tabular-nums;
-}
-
-.people-map-threshold input {
-  width: 180px;
-  accent-color: var(--accent);
-}
-
 .people-sort .control {
   min-height: calc(var(--control-height) - 6px);
   font-size: 13px;
-}
-
-.people-map-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 0 0 8px;
-}
-
-.people-map-bar .people-hint {
-  margin: 0;
-}
-
-.people-map-zoom {
-  display: flex;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.people #map-zoom-in,
-.people #map-zoom-out {
-  width: var(--control-height);
-  padding: 0;
-  font-size: 18px;
-}
-
-.people-map-frame {
-  position: relative;
-}
-
-.people-map-loading {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 24px;
-  color: var(--muted);
-  font-size: 14px;
-  text-align: center;
-  pointer-events: none;
-}
-
-.people-map-loading[hidden] {
-  display: none;
-}
-
-.people-map {
-  display: block;
-  width: 100%;
-  height: 90vh;
-  min-height: 360px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  cursor: grab;
-  /* the map's own dragging and pinching, not the page's */
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.people-map.dragging {
-  cursor: grabbing;
-}
-
-.people-map .map-dot circle {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 1.5;
-}
-
-.people-map .map-dot.named circle {
-  stroke: var(--highlight);
-  stroke-width: 3;
-}
-
-.people-map .map-dot.mine circle {
-  stroke: var(--accent);
-  stroke-width: 4;
-}
-
-@media (hover: hover) {
-  .people-map .map-dot:hover circle {
-    stroke: var(--text-strong);
-    stroke-width: 3;
-  }
-}
-
-/* lines from the dot under the pointer to the most alike of the others shown */
-.people-map .map-links line {
-  stroke: var(--text-strong);
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.people-map text {
-  fill: var(--text-strong);
-  font-weight: 600;
-  paint-order: stroke;
-  stroke: #000;
-  stroke-width: 3px;
-  pointer-events: none;
-}
-
-.people-map-tip {
-  position: fixed;
-  z-index: 19;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  font-size: 13px;
-  pointer-events: none;
-}
-
-.people-map-tip[hidden] {
-  display: none;
-}
-
-.people-map-tip img {
-  width: 72px;
-  height: 72px;
-  margin-bottom: 4px;
-  border-radius: var(--radius-tile);
-  object-fit: cover;
-}
-
-.people-map-tip span {
-  color: var(--muted);
 }
 
 /* something the NAS is still working out */
@@ -3256,11 +3094,6 @@ a.movie-tile {
 
 .spinner[hidden] {
   display: none;
-}
-
-.people-map-loading .spinner {
-  width: 20px;
-  height: 20px;
 }
 
 @keyframes spin {
