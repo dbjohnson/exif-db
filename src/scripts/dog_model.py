@@ -318,10 +318,10 @@ def name_new_dogs(connection, dog_ids):
     with connection:
         connection.executemany(
             """
-            INSERT OR IGNORE INTO faces (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm, embedding)
-            SELECT id, photo_id, path, rotation, left, top, width, height, ?, pixels, 0, ? FROM animals WHERE id = ?
+            INSERT OR IGNORE INTO faces (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm)
+            SELECT id, photo_id, path, rotation, left, top, width, height, ?, pixels, 0 FROM animals WHERE id = ?
             """,
-            [(people_db.DOG_FACE_SCORE, np.zeros(people_db.EMBEDDING_SIZE, dtype=np.float32).tobytes(), row[0]) for row, _ in chosen]
+            [(people_db.DOG_FACE_SCORE, row[0]) for row, _ in chosen]
         )
     people_db.record_names(connection, [(row[0], name) for row, name in chosen])
     return len(chosen)
