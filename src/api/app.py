@@ -1,6 +1,5 @@
 import asyncio
 import csv
-import gzip
 import io
 import os
 import datetime
@@ -15,7 +14,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Query, Request, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, StreamingResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, StreamingResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -1268,9 +1267,9 @@ def _finished(progress):
 
 async def warm_up_people():
     """
-    Works out who groups look like and the map of them once a scan and the jobs after it are done,
-    and once after starting, so that /people doesn't wait a minute or two for them.  They're worked
-    out again as names change, but only when someone looks
+    Works out who groups look like once a scan and the jobs after it are done, and once after
+    starting, so that /people doesn't wait a minute or two for them.  They're worked out again as
+    names change, but only when someone looks
     """
     busy = jobs_running()
     if busy or not people.available():
@@ -1284,11 +1283,9 @@ async def warm_up_people():
     if _people_warmed.get('key') == key:
         return
 
-    def work():
-        update_hidden_faces()
-        return people.warm_up()
+    update_hidden_faces()
     # the summary takes a few seconds, which would hold up every page if it ran here
-    if await asyncio.to_thread(work):
+    if await asyncio.to_thread(people.warm_up):
         _people_warmed['key'] = key
 
 
@@ -1412,11 +1409,19 @@ class PersonCover(BaseModel):
 
 
 @app.get("/people")
-async def _people(request: Request, tab: Literal['suggested', 'groups', 'map'] = None, sort: Literal['biggest', 'tightest'] = 'biggest'):
+async def _people(request: Request, tab: Literal['suggested', 'groups'] = None, sort: Literal['biggest', 'tightest'] = 'biggest'):
     update_hidden_faces()
-    tab = tab or 'map'
-    view = {'suggested': people.SUGGESTED, 'groups': sort, 'map': people.MAP}[tab]
-    overview = people.overview(view)
+    # suggested groups come first while there are any, as they're the quickest to name
+    if tab is None:
+        overview = people.overview(people.SUGGESTED)
+        if overview['counts'][people.SUGGESTED]:
+            tab, view = 'suggested', people.SUGGESTED
+        else:
+            tab, view = 'groups', sort
+            overview = people.overview(view)
+    else:
+        view = people.SUGGESTED if tab == 'suggested' else sort
+        overview = people.overview(view)
     return templates.TemplateResponse(
         request=request,
         name="people.html",
@@ -1463,7 +1468,7 @@ def years_newest_first(by_year):
     return years + [UNDATED_YEAR] if UNDATED_YEAR in by_year else years
 
 
-def people_faces_page(request, title, faces, url, year=None, photos_url=None, name=None, group=None, page=1, comparing=None, show_map=False):
+def people_faces_page(request, title, faces, url, year=None, photos_url=None, name=None, group=None, page=1, comparing=None):
     photos = photos_of_faces(faces)
     # a person's faces go by date, while a group's stay best first, to help say who they are
     if name:
@@ -1476,14 +1481,13 @@ def people_faces_page(request, title, faces, url, year=None, photos_url=None, na
     comparison = None
     if comparing == people.DOUBTS:
         comparison = people.doubtful_faces(name)
-    elif comparing == people.LIKE and not show_map:
+    elif comparing == people.LIKE:
         comparison = people.faces_like(name)
     rows = {}
     if comparison:
         rows = {face['id']: face['row'] for face in comparison['faces']}
         face_ids = list(rows)
-    # the map fetches what it shows itself
-    details = [] if show_map else people.face_details(face_ids[(page - 1) * people.PAGE_FACES:page * people.PAGE_FACES])
+    details = people.face_details(face_ids[(page - 1) * people.PAGE_FACES:page * people.PAGE_FACES])
     sections = {}
     for face in details if comparison else []:
         if comparing == people.LIKE:
@@ -1518,8 +1522,6 @@ def people_faces_page(request, title, faces, url, year=None, photos_url=None, na
                 for key, value in sections.items()
             ],
             "comparing": comparing,
-            "show_map": show_map,
-            "similar_url": f"{url}?similar=1",
             "working": working,
             "failed": bool(comparison and comparison['failed']),
             "total": len(faces) if working else len(face_ids),
@@ -1551,16 +1553,6 @@ async def _more_groups(request: Request, view: Literal['suggested', 'biggest', '
         name="_person_groups.html",
         context={"groups": groups, "next_groups": more_groups_url(view, groups) if more else None}
     )
-
-
-@app.get("/api/people/map")
-async def _people_map(request: Request, near: str = None):
-    update_hidden_faces()
-    found = json.dumps(people.cluster_map(near), separators=(',', ':')).encode()
-    # about 430KB of numbers for a thousand dots, which squeeze to about a quarter
-    if 'gzip' not in request.headers.get('accept-encoding', ''):
-        return Response(found, media_type='application/json')
-    return Response(gzip.compress(found, 6), media_type='application/json', headers={'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
 
 
 class PersonFamily(BaseModel):
@@ -1614,7 +1606,7 @@ async def _people_group_ids(group_id: int, year: str = None):
 
 
 @app.get("/people/{name}/faces")
-async def _person_faces(request: Request, name: str, year: str = None, page: int = 1, check: bool = False, similar: bool = False, map: bool = False):
+async def _person_faces(request: Request, name: str, year: str = None, page: int = 1, check: bool = False, similar: bool = False):
     update_hidden_faces()
     faces = people.person_faces(name)
     if not faces:
@@ -1628,8 +1620,7 @@ async def _person_faces(request: Request, name: str, year: str = None, page: int
         photos_url=f"/people/{quote(name)}",
         name=name,
         page=max(page, 1),
-        comparing=people.DOUBTS if check else people.LIKE if similar else None,
-        show_map=similar and map
+        comparing=people.DOUBTS if check else people.LIKE if similar else None
     )
 
 

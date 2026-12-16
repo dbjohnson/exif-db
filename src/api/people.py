@@ -9,7 +9,7 @@ import os
 import threading
 import time
 import uuid
-from collections import Counter, deque
+from collections import Counter
 
 import numpy as np
 
@@ -38,37 +38,6 @@ GROUP_FACES = 8
 # only counts its best face.  Photos with no date all count as one day, since copies of the same
 # photo at different sizes are told apart only by their size
 TIGHT_DAYS = 4
-# how many faces a group or a person needs to get a dot on the map
-MAP_FACES = 5
-# how many of each dot's most alike dots the map can draw lines to
-MAP_NEIGHBOURS = 5
-# how many neighbours t-SNE keeps each dot near.  On 1,008 groups, 30 kept 31% of each group's 10
-# most alike close by.  300 kept only 14% but got more of the order of far-apart groups right (77% of
-# clear cases against 70%); the user preferred 30, and 100 looked no better
-MAP_PERPLEXITY = 30
-# where the map's dots were, so that the next map starts from there instead of afresh.  Made afresh,
-# adding one dot of a thousand moved the rest so much that only 44% of each dot's 10 closest stayed
-# its closest; started from the last map with no exaggeration and 250 steps, 96% did, with dots
-# placed as well as before.  Starts afresh when fewer than MAP_KEEP_SHARE of the dots were there
-MAP_LAYOUT_PATH = os.path.join(os.path.dirname(people_db.PATH), 'people_map_layout.json')
-MAP_KEEP_SHARE = 0.5
-MAP_SETTLE_STEPS = 250
-# how much closer than their faces alone say the map takes blood relatives to be, by how closely
-# they're related: 1 for a parent, child, brother or sister, 2 for a grandparent, aunt, uncle, niece
-# or nephew, 3 for a first cousin or great-grandparent.  Partners and in-laws aren't pulled, though
-# two parents still end up near each other, as each is pulled to their children.  Each relative's
-# dot also starts the map in the middle of theirs, as t-SNE moves a dot only a little from where it
-# starts.  On 910 dots with one each and a made-up family of 14, 90% of first-degree pairs ended up
-# among each other's 10 closest dots, against 24% without this, 71% of second-degree and 33% of
-# third-degree against none, and the other dots kept 90% of their 10 closest
-MAP_RELATIVES_CLOSER = {1: 0.3, 2: 0.6, 3: 0.85}
-# that still left only 16% of children drawn with a parent among their 6 closest dots, as t-SNE packs
-# a family into less room than its dots take, and pushing them apart in the browser shuffled them.
-# So the browser also pulls each parent and child towards touching while it pushes dots apart, and
-# siblings and two people with a child together by these much as hard, and pushes apart others in
-# a family not related by blood
-MAP_SIBLINGS_PULL = 0.5
-MAP_PARTNERS_PULL = 1
 PAGE_FACES = 500
 GROUPS_PAGE = 100
 # a face seems to be someone else when most of the closest of this many named faces in other photos
@@ -99,7 +68,6 @@ _summary_lock = threading.Lock()
 DOUBTS = 'doubts'
 LIKE = 'like'
 GROUPS = 'groups'
-MAP = 'map'
 # the ways of going through undecided groups
 SUGGESTED = 'suggested'
 BIGGEST = 'biggest'
@@ -342,48 +310,6 @@ def relatives(name):
         'siblings': listed(siblings),
         'partners': listed(partners)
     }
-
-
-def _relation_steps():
-    """
-    How closely related by blood people are, as {name: {name: degree}}, going no further than the
-    degrees MAP_RELATIVES_CLOSER has.  A parent, child, brother or sister is 1, a grandparent, aunt,
-    uncle, niece or nephew 2, and a first cousin or great-grandparent 3.  Those related only by
-    marriage, such as two people with a child together or in-laws, aren't related here
-    """
-    parents, _ = _family_links()
-    furthest = max(MAP_RELATIVES_CLOSER)
-
-    def ancestors(name):
-        # {ancestor: generations up}, including themselves at 0
-        found = {name: 0}
-        waiting = deque([name])
-        while waiting:
-            person = waiting.popleft()
-            if found[person] == furthest:
-                continue
-            for parent in parents.get(person, ()):
-                if parent not in found:
-                    found[parent] = found[person] + 1
-                    waiting.append(parent)
-        return found
-
-    everyone = set(parents) | {parent for theirs in parents.values() for parent in theirs}
-    lines = {name: ancestors(name) for name in everyone}
-    steps = {}
-    for name, mine in lines.items():
-        for other, theirs in lines.items():
-            if other == name:
-                continue
-            # up to an ancestor they have in common and down again, which for two people both
-            # descended from them counts one less: siblings are as close as a parent and child
-            degree = min(
-                (up + down - (1 if up and down else 0) for ancestor, up in mine.items() if (down := theirs.get(ancestor)) is not None),
-                default=None
-            )
-            if degree is not None and degree <= furthest:
-                steps.setdefault(name, {})[other] = degree
-    return steps
 
 
 def remove(name):
@@ -848,7 +774,7 @@ def groups_after(view, score, faces, group):
 
 def overview(view):
     """
-    The people named so far, and the first of the undecided groups in a view, or none for MAP
+    The people named so far, and the first of the undecided groups in a view
     """
     summary, entry = _summary()
     shown = summary['views'].get(view, [])
@@ -871,254 +797,7 @@ def warm_up():
     ready when someone looks.  Says whether all of it is done
     """
     _, entry = _summary()
-    map_entry = _map_entry()
-    return not entry['working'] and not map_entry['working']
-
-
-def _map_entry():
-    # a new map when who's related changes, as well as when names do
-    return _comparison(MAP, '', _work_out_map, tuple(_db().execute('SELECT * FROM parents ORDER BY 1, 2')))
-
-
-def _closer(names, steps):
-    """
-    How much closer than their faces say each two of these names' dots are, as a square of
-    multipliers: 1 for those not related, and for unnamed groups
-    """
-    closer = np.ones((len(names), len(names)))
-    places = {}
-    for place, name in enumerate(names):
-        places.setdefault(name, []).append(place)
-    for name, theirs in places.items():
-        for other, apart in steps.get(name, {}).items():
-            if other in places:
-                closer[np.ix_(theirs, places[other])] = MAP_RELATIVES_CLOSER[apart]
-    return closer
-
-
-def _beside_relatives(spots, closer):
-    """
-    Each related dot moved to the middle of its relatives' dots, the closest relatives counting most
-    """
-    pull = 1 - closer
-    related = pull.sum(axis=1) > 0
-    moved = spots.copy()
-    moved[related] = (pull @ spots)[related] / pull.sum(axis=1)[related, None]
-    return moved
-
-
-def _map_nodes(places_by_key, ids, embeddings, before, steps):
-    """
-    A dot for each set of faces with enough of them, as a list of {x, y, near, name, group, faces,
-    tight, face}, and each one's average face, made 1 long.  x and y place those that look alike
-    close together, and relatives closer still, going by steps from _relation_steps, starting from
-    where they were before, given as {(name, group): (x, y)}.  near is its most alike dots, as
-    [place in the list, how alike out of 1]
-    """
-    kept = [(key, places) for key, places in places_by_key.items() if len(places) >= MAP_FACES]
-    if not kept:
-        return [], np.zeros((0, people_db.EMBEDDING_SIZE), dtype=np.float32)
-    averages = np.array([embeddings[places].mean(axis=0) for _, places in kept])
-    tight = np.linalg.norm(averages, axis=1)
-    centres = averages / tight[:, None]
-    alike = centres @ centres.T
-    closer = _closer([name for (name, _), _ in kept], steps)
-    distances = np.clip(1 - alike.astype(np.float64), 0, None) * closer
-    start = _starting_spots([key for key, _ in kept], centres, before)
-    spots = _spread(centres, distances, MAP_PERPLEXITY, None if start is None else _beside_relatives(start, closer))
-    np.fill_diagonal(alike, -np.inf)
-    neighbours = min(MAP_NEIGHBOURS, len(kept) - 1)
-    closest = np.argsort(-alike, axis=1)[:, :neighbours]
-    return [
-        {
-            'x': round(float(x), 2),
-            'y': round(float(y), 2),
-            'near': [[int(other), round(float(alike[row, other]), 3)] for other in closest[row]],
-            'name': name or None,
-            'group': group,
-            'faces': len(places),
-            'tight': round(float(tightness), 3),
-            'face': ids[places[0]]
-        }
-        for row, (((name, group), places), (x, y), tightness) in enumerate(zip(kept, spots, tight))
-    ], centres
-
-
-def _starting_spots(keys, centres, before):
-    """
-    Where each of these dots starts: where it was, or for a group that's been named since, where it
-    was unnamed, or for a new one, beside the dot most like it.  None when too few were there before
-    """
-    by_group = {group: spot for (_, group), spot in before.items() if group is not None}
-    known = {}
-    for place, (name, group) in enumerate(keys):
-        spot = before.get((name, group)) or (by_group.get(group) if group is not None else None)
-        if spot is not None:
-            known[place] = spot
-    if len(keys) < 4 or len(known) < MAP_KEEP_SHARE * len(keys):
-        return None
-    places = np.array(list(known))
-    spots = np.zeros((len(keys), 2))
-    spots[places] = np.array(list(known.values()))
-    new = np.array([place for place in range(len(keys)) if place not in known], dtype=int)
-    if len(new):
-        beside = places[(centres[new] @ centres[places].T).argmax(axis=1)]
-        # a little apart, as dots in the same spot can't be told apart
-        spots[new] = spots[beside] + np.random.default_rng(1).normal(0, 0.01 * spots[places].std(), (len(new), 2))
-    return spots
-
-
-def _spread(points, distances, perplexity, start=None):
-    """
-    Places points on a page, keeping each near about this many of the closest to it, going by a
-    square of how far apart each two are (t-SNE).  From where they start, if given, only settling
-    them, as starting afresh moves everything.  The same points always land in the same places
-    """
-    if len(points) < 4:
-        return [(place, 0) for place in range(len(points))]
-    # imported here, as they take a while and only this needs them
-    from sklearn.decomposition import PCA
-    from sklearn.manifold import TSNE
-    np.fill_diagonal(distances, 0)
-    perplexity = min(perplexity, (len(points) - 1) / 3)
-    if start is None:
-        # what TSNE's init='pca' does, which it can't with distances given instead of points
-        start = PCA(n_components=2, svd_solver='randomized', random_state=1).fit_transform(points.astype(np.float64)).astype(np.float32)
-        start = start / np.std(start[:, 0]) * 1e-4
-        return TSNE(metric='precomputed', init=start, perplexity=perplexity, random_state=1).fit_transform(distances)
-    return TSNE(
-        metric='precomputed', init=start, perplexity=perplexity, random_state=1, early_exaggeration=1, max_iter=MAP_SETTLE_STEPS
-    ).fit_transform(distances)
-
-
-def _saved_layout():
-    """
-    Where the last map's dots were, as {'groups': {(name, group): (x, y)}, 'people': ...}, with ''
-    for no name
-    """
-    try:
-        with open(MAP_LAYOUT_PATH) as fh:
-            saved = json.load(fh)
-        return {mode: {(name, group): (x, y) for name, group, x, y in saved.get(mode, [])} for mode in ('groups', 'people')}
-    except (FileNotFoundError, ValueError, TypeError):
-        return {'groups': {}, 'people': {}}
-
-
-def _save_layout(result):
-    layout = {mode: [[node['name'] or '', node['group'], node['x'], node['y']] for node in nodes] for mode, nodes in result.items()}
-    tmp = f"{MAP_LAYOUT_PATH}.{os.getpid()}"
-    with open(tmp, 'w') as fh:
-        json.dump(layout, fh)
-    os.replace(tmp, MAP_LAYOUT_PATH)
-
-
-def _work_out_map(_name):
-    """
-    Undecided groups and named people as dots placed by how alike they are, two ways: with each
-    person as a dot for each of the groups their faces came from, which can tell apart what they
-    looked like as a child and grown up, and with each person as one dot
-    """
-    ids, who, _, embeddings = _comparable_faces()
-    places = {face: place for place, face in enumerate(ids)}
-    by_group, by_person = {}, {}
-    # best first, so each dot's first face is the one to show
-    for face, cluster in _db().execute(
-        f"""
-        SELECT id, cluster FROM faces
-        WHERE cluster IS NOT NULL AND {USABLE} AND {SHOWN}
-        ORDER BY pixels * score DESC
-        """
-    ):
-        place = places.get(face)
-        if place is None:
-            continue
-        name = str(who[place])
-        by_group.setdefault((name, cluster), []).append(place)
-        by_person.setdefault((name, None) if name else (name, cluster), []).append(place)
-    before = _saved_layout()
-    steps = _relation_steps()
-    groups, centres = _map_nodes(by_group, ids, embeddings, before['groups'], steps)
-    result = {'groups': groups, 'people': _map_nodes(by_person, ids, embeddings, before['people'], steps)[0]}
-    _save_layout(result)
-    # together, so that what's near someone always goes with the map it was worked out on
-    _cache['map'] = (result, centres)
-    return result
-
-
-def _drawn_family():
-    parents, children = _family_links()
-    links = [[child, parent, 1] for child, theirs in parents.items() for parent in sorted(theirs)]
-    siblings = {tuple(sorted((first, second))) for theirs in children.values() for first in theirs for second in theirs if first != second}
-    partners = {tuple(sorted((first, second))) for theirs in parents.values() for first in theirs for second in theirs if first != second}
-    return (
-        links
-        + [[first, second, MAP_SIBLINGS_PULL] for first, second in sorted(siblings)]
-        + [[first, second, MAP_PARTNERS_PULL] for first, second in sorted(partners)]
-        + [link for link in _in_laws(parents) if tuple(link[:2]) not in partners]
-    )
-
-
-def _in_laws(parents):
-    """
-    Each two people in the same family who aren't related by blood, such as in-laws and partners, as
-    [name, name, -1], for the map to push apart
-    """
-    links = {}
-    for child, theirs in parents.items():
-        for parent in theirs:
-            links.setdefault(child, set()).add(parent)
-            links.setdefault(parent, set()).add(child)
-    family = {}
-    for start in links:
-        if start in family:
-            continue
-        family[start] = start
-        waiting = [start]
-        while waiting:
-            for other in links[waiting.pop()]:
-                if other not in family:
-                    family[other] = start
-                    waiting.append(other)
-    ancestors = {}
-    for name in links:
-        found = {name}
-        waiting = [name]
-        while waiting:
-            for parent in parents.get(waiting.pop(), ()):
-                if parent not in found:
-                    found.add(parent)
-                    waiting.append(parent)
-        ancestors[name] = found
-    names = sorted(links)
-    return [
-        [first, second, -1]
-        for place, first in enumerate(names) for second in names[place + 1:]
-        if family[first] == family[second] and not ancestors[first] & ancestors[second]
-    ]
-
-
-def cluster_map(near=None):
-    """
-    The last map worked out, or None before the first has been, and whether a newer one is being
-    worked out, which can take the NAS a minute or two.  Each person shows with their chosen cover
-    when they're one dot.  Given a name, also how alike each dot with a dot for each group is to the
-    closest of that person's, out of 1, in 'near'.  'family' is who to draw touching, as [name,
-    name, strength]: a parent and child at 1, two siblings at MAP_SIBLINGS_PULL
-    """
-    entry = _map_entry()
-    result, centres = _cache.get('map') or (None, None)
-    found = {'working': entry['working'], 'failed': entry['failed'], 'map': result, 'family': _drawn_family()}
-    if result:
-        covers = _covers()
-        found['map'] = {**result, 'people': [
-            {**node, 'face': covers.get(node['name'], node['face'])} if node['name'] else node
-            for node in result['people']
-        ]}
-        if near is not None:
-            mine = [place for place, node in enumerate(result['groups']) if node['name'] == near]
-            alike = (centres @ centres[mine].T).max(axis=1) if mine else np.zeros(len(centres))
-            found['near'] = [round(float(value), 3) for value in alike]
-    return found
+    return not entry['working']
 
 
 def group_faces(group_id):
@@ -1252,12 +931,12 @@ def _work_out_comparison(key, entry, work):
         entry['working'] = False
 
 
-def _comparison(kind, name, work, also=None):
+def _comparison(kind, name, work):
     """
-    What's been worked out about these faces.  Starts working it out if the names have changed, or
-    also has, so 'faces' is empty while 'working' is true
+    What's been worked out about these faces.  Starts working it out if the names have changed,
+    so 'faces' is empty while 'working' is true
     """
-    stamp = (_stamp(), also)
+    stamp = _stamp()
     key = (kind, name)
     entry = _comparisons.get(key)
     if not entry or entry['stamp'] != stamp:
@@ -1415,18 +1094,26 @@ def untag_person(photo_ids, name):
 
 
 def known_names():
-    return [
+    stamp = _stamp()
+    cached = _cache.get('known_names')
+    if cached and cached[0] == stamp:
+        return list(cached[1])
+    found = [
         row[0]
         for row in _db().execute(
             f"""
-            SELECT DISTINCT names.name FROM names
-            JOIN faces ON faces.id = names.face_id
-            WHERE names.name <> ? AND {SHOWN}
-            ORDER BY names.name
+            SELECT name FROM (SELECT DISTINCT name FROM names WHERE name <> ?) AS people
+            WHERE EXISTS (
+                SELECT 1 FROM names JOIN faces ON faces.id = names.face_id
+                WHERE names.name = people.name AND {SHOWN}
+            )
+            ORDER BY name
             """,
             (NOBODY,)
         )
     ]
+    _cache['known_names'] = (stamp, found)
+    return list(found)
 
 
 def crop(face_id):

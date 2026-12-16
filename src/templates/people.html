@@ -5,9 +5,6 @@
     {% include '_head.html' %}
     <script src="/static/toast.js"></script>
     <script src="/static/people.js"></script>
-    {% if tab == 'map' %}
-    <script src="/static/people_map.js"></script>
-    {% endif %}
     <script>
       async function undoNames(previous, row) {
         try {
@@ -144,7 +141,7 @@
         }
         setTimeout(waitForComparing, 2000);
       }
-      {% if comparing and tab != 'map' %}
+      {% if comparing %}
       window.addEventListener('DOMContentLoaded', waitForComparing);
       {% endif %}
 
@@ -163,7 +160,7 @@
       <p class="people-hint">
         {{ "{:,}".format(faces) }} faces in {{ "{:,}".format(photos) }} photos{% if status.running %}, still finding more{% endif %}.
       </p>
-      {% if comparing and tab != 'map' %}
+      {% if comparing %}
       <p id="comparing-note" class="people-hint"><span class="spinner" aria-hidden="true"></span> Comparing these groups with named faces, which can take a minute or two. Those closest to someone will then come first.</p>
       {% elif comparing_failed %}
       <p class="people-hint">Couldn't compare these groups with named faces. The server's log says why.</p>
@@ -199,10 +196,9 @@
         {% endfor %}
       </datalist>
 
-      {% if counts.suggested or counts.biggest or people %}
+      {% if counts.suggested or counts.biggest %}
       <h2 id="who">Who is this?</h2>
       <nav class="people-tabs" aria-label="Who is this?">
-        <a class="control" href="/people?tab=map#who"{% if tab == 'map' %} aria-current="page"{% endif %}>Map</a>
         <a class="control" href="/people?tab=suggested#who"{% if tab == 'suggested' %} aria-current="page"{% endif %}>Suggested <span>{{ "{:,}".format(counts.suggested) }}</span></a>
         <a class="control" href="/people?tab=groups&amp;sort={{ sort }}#who"{% if tab == 'groups' %} aria-current="page"{% endif %}>Groups <span>{{ "{:,}".format(counts.biggest) }}</span></a>
       </nav>
@@ -221,39 +217,12 @@
         {% endif %}
       </p>
       {% endif %}
-      {% if tab == 'map' %}
-      <div id="map-area" class="people-map-area">
-        <div class="people-map-bar">
-          <button type="button" id="map-merge" aria-pressed="false">One dot per person</button>
-          <label class="people-map-threshold">
-            <span>Unnamed groups of <output id="map-size-value">5</output>+ faces</span>
-            <input id="map-size" type="range" min="0" max="9" step="1" value="0" />
-          </label>
-          <span id="map-note" class="people-hint" hidden></span>
-          <button type="button" id="map-refresh" hidden>Show the updated map</button>
-          <span class="people-map-zoom">
-            <button type="button" id="map-zoom-in" aria-label="Zoom in">+</button>
-            <button type="button" id="map-zoom-out" aria-label="Zoom out">&minus;</button>
-          </span>
-        </div>
-        <div class="people-map-frame">
-          <svg id="people-map" class="people-map" role="img" aria-label="Groups of faces placed by how alike they are">
-            <defs><clipPath id="map-circle" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5" /></clipPath></defs>
-            <g id="map-dots"></g>
-          </svg>
-          <div id="map-loading" class="people-map-loading">
-            <span class="spinner" aria-hidden="true"></span>
-            <span id="map-loading-text">Loading the map</span>
-          </div>
-        </div>
-      </div>
-      <div id="map-tip" class="people-map-tip" hidden></div>
-      {% elif groups %}
+      {% if groups %}
       {% include '_person_groups.html' %}
       {% else %}
       <p class="people-hint">Nothing here right now.</p>
       {% endif %}
-      {% else %}
+      {% elif not people %}
       <div class="no-images">No faces yet</div>
       {% endif %}
     </div>
