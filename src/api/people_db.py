@@ -64,12 +64,16 @@ SCHEMA = """
         score REAL NOT NULL,
         pixels REAL NOT NULL,
         norm REAL NOT NULL,
-        embedding BLOB NOT NULL,
         -- which faces look alike; null for one too poor to compare
         cluster INTEGER
     );
     CREATE INDEX IF NOT EXISTS faces_photo ON faces (photo_id);
     CREATE INDEX IF NOT EXISTS faces_cluster ON faces (cluster);
+    -- 512-float face embeddings kept apart from faces so metadata queries don't read them off disk
+    CREATE TABLE IF NOT EXISTS face_embeddings (
+        face_id TEXT PRIMARY KEY,
+        embedding BLOB NOT NULL
+    );
     -- photos that have been looked at, including those with no faces
     CREATE TABLE IF NOT EXISTS scanned (photo_id BLOB PRIMARY KEY, faces INTEGER NOT NULL, at INTEGER NOT NULL);
     -- who a face is; '' for one looked at and not worth naming.  A face with no row is undecided
@@ -136,12 +140,34 @@ SCHEMA = """
 """
 
 
+def _migrate(connection):
+    # Move inline faces.embedding blobs into face_embeddings on databases created before the split
+    if 'embedding' not in {row[1] for row in connection.execute('PRAGMA table_info(faces)')}:
+        return
+    with connection:
+        connection.execute('BEGIN IMMEDIATE')
+        if 'embedding' not in {row[1] for row in connection.execute('PRAGMA table_info(faces)')}:
+            return
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO face_embeddings (face_id, embedding)
+            SELECT id, embedding FROM faces
+            WHERE embedding IS NOT NULL AND width > 0 AND norm > 0
+            """
+        )
+        connection.execute('ALTER TABLE faces DROP COLUMN embedding')
+
+
 def connect(path=None):
     # long enough to wait out the worker, which only ever holds the file for one small write
     connection = sqlite3.connect(path or PATH, timeout=60)
+    if connection.execute('PRAGMA page_count').fetchone()[0] == 0:
+        # 2 KB embeddings waste nearly half of every 4 KB page; 16 KB pages pack 7 rows per page
+        connection.execute('PRAGMA page_size=16384')
     connection.execute('PRAGMA journal_mode=WAL')
     connection.execute('PRAGMA synchronous=NORMAL')
     connection.executescript(SCHEMA)
+    _migrate(connection)
     return connection
 
 
@@ -167,16 +193,17 @@ def save_photo(connection, photo, found):
     """
     A photo's faces and that it's been looked at, together, so that a crash can't leave half of it
     """
+    rows = [(face_id(photo['id'], face), face) for face in found]
     with connection:
         connection.executemany(
             """
             INSERT OR IGNORE INTO faces
-                (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm, embedding)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
-                    face_id(photo['id'], face),
+                    fid,
                     to_db(photo['id']),
                     to_db(photo['path']),
                     photo['rotation'],
@@ -186,11 +213,14 @@ def save_photo(connection, photo, found):
                     face['height'],
                     face['score'],
                     face['pixels'],
-                    face['norm'],
-                    face['embedding'].tobytes()
+                    face['norm']
                 )
-                for face in found
+                for fid, face in rows
             ]
+        )
+        connection.executemany(
+            'INSERT OR IGNORE INTO face_embeddings (face_id, embedding) VALUES (?, ?)',
+            [(fid, face['embedding'].tobytes()) for fid, face in rows]
         )
         connection.execute(
             'INSERT OR REPLACE INTO scanned (photo_id, faces, at) VALUES (?, ?, ?)',
@@ -214,12 +244,20 @@ def attach_new_faces(connection):
     that's slow enough on a NAS that it can't be done again every time something changes
     """
     new = connection.execute(
-        f'SELECT id, embedding FROM faces WHERE cluster IS NULL AND {_usable_where()}'
+        f"""
+        SELECT faces.id, face_embeddings.embedding
+        FROM faces JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        WHERE faces.cluster IS NULL AND {_usable_where()}
+        """
     ).fetchall()
     if not new:
         return []
     rows = connection.execute(
-        'SELECT cluster, embedding FROM faces WHERE cluster IS NOT NULL'
+        """
+        SELECT faces.cluster, face_embeddings.embedding
+        FROM faces JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        WHERE faces.cluster IS NOT NULL
+        """
     ).fetchall()
     count = len(rows)
     known = np.empty((count + len(new), EMBEDDING_SIZE), dtype=np.float32)
@@ -272,8 +310,10 @@ def name_new_faces(connection, face_ids):
         return 0
     rows = connection.execute(
         f"""
-        SELECT faces.id, faces.photo_id, faces.cluster, COALESCE(names.name, ''), faces.embedding
-        FROM faces LEFT JOIN names ON names.face_id = faces.id
+        SELECT faces.id, faces.photo_id, faces.cluster, COALESCE(names.name, ''), face_embeddings.embedding
+        FROM faces
+        JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        LEFT JOIN names ON names.face_id = faces.id
         WHERE {_usable_where()} AND (names.name IS NULL OR names.name <> ?)
             AND faces.photo_id NOT IN (SELECT photo_id FROM hidden_photos)
         """,
@@ -455,8 +495,10 @@ def name_videos(connection, video_ids=None):
     """
     rows = connection.execute(
         f"""
-        SELECT faces.cluster, COALESCE(names.name, ''), faces.embedding
-        FROM faces LEFT JOIN names ON names.face_id = faces.id
+        SELECT faces.cluster, COALESCE(names.name, ''), face_embeddings.embedding
+        FROM faces
+        JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        LEFT JOIN names ON names.face_id = faces.id
         WHERE {_usable_where()} AND faces.cluster IS NOT NULL AND (names.name IS NULL OR names.name <> ?)
             AND faces.photo_id NOT IN (SELECT photo_id FROM hidden_photos)
         """,

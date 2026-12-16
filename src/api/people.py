@@ -389,9 +389,11 @@ def _person_prototypes():
         return cached['names'], cached['vectors']
     rows = _db().execute(
         f"""
-        SELECT names.name, faces.cluster, faces.id, faces.embedding
-        FROM names JOIN faces ON faces.id = names.face_id
-        WHERE names.name <> ? AND faces.width > 0 AND faces.embedding IS NOT NULL AND {SHOWN}
+        SELECT names.name, faces.cluster, faces.id, face_embeddings.embedding
+        FROM names
+        JOIN faces ON faces.id = names.face_id
+        JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        WHERE names.name <> ? AND faces.width > 0 AND {SHOWN}
         """,
         (NOBODY,)
     ).fetchall()
@@ -466,10 +468,13 @@ def photo_faces(photo_id, include_suggestions=False):
     copy of the photo that was looked at, which was turned by rotation: the photo may have been
     turned since
     """
+    embedding_col = 'face_embeddings.embedding' if include_suggestions else 'NULL'
+    embedding_join = 'LEFT JOIN face_embeddings ON face_embeddings.face_id = faces.id' if include_suggestions else ''
     rows = _db().execute(
         f"""
-        SELECT faces.id, left, top, width, height, rotation, names.name, covers.face_id IS NOT NULL, {TAGGED}, faces.embedding
+        SELECT faces.id, left, top, width, height, rotation, names.name, covers.face_id IS NOT NULL, {TAGGED}, {embedding_col}
         FROM faces
+        {embedding_join}
         LEFT JOIN names ON names.face_id = faces.id
         LEFT JOIN covers ON covers.face_id = faces.id AND covers.name = names.name
         WHERE faces.photo_id = ? AND ({USABLE} OR names.face_id IS NOT NULL) AND {SHOWN}
@@ -850,8 +855,10 @@ def _comparable_faces():
     """
     rows = _db().execute(
         f"""
-        SELECT faces.id, faces.photo_id, COALESCE(names.name, ''), faces.embedding
-        FROM faces LEFT JOIN names ON names.face_id = faces.id
+        SELECT faces.id, faces.photo_id, COALESCE(names.name, ''), face_embeddings.embedding
+        FROM faces
+        JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        LEFT JOIN names ON names.face_id = faces.id
         WHERE (names.name IS NULL OR names.name <> ?) AND {USABLE} AND {SHOWN}
         """,
         (NOBODY,)
@@ -1060,14 +1067,13 @@ def tag_person(photos, name):
         (name,)
     )}
     added = [(uuid.uuid4().hex, photo) for photo in photos if photo['id'] not in already]
-    nothing = np.zeros(people_db.EMBEDDING_SIZE, dtype=np.float32).tobytes()
     with db:
         db.executemany(
             """
-            INSERT INTO faces (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm, embedding)
-            VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, 0, 0, ?)
+            INSERT INTO faces (id, photo_id, path, rotation, left, top, width, height, score, pixels, norm)
+            VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, 0, 0)
             """,
-            [(face_id, to_db(photo['id']), to_db(photo['path']), people_db.TAGGED_FACE_SCORE, nothing) for face_id, photo in added]
+            [(face_id, to_db(photo['id']), to_db(photo['path']), people_db.TAGGED_FACE_SCORE) for face_id, photo in added]
         )
     _record_names([(face_id, name) for face_id, _ in added])
     return [face_id for face_id, _ in added]

@@ -73,7 +73,11 @@ def whispers(neighbours, weights, rounds, seed=1):
 
 def load_usable(connection):
     rows = connection.execute(
-        f'SELECT id, embedding FROM faces WHERE score >= {people_db.MIN_SCORE} AND pixels >= {people_db.MIN_PIXELS}'
+        f"""
+        SELECT faces.id, face_embeddings.embedding
+        FROM faces JOIN face_embeddings ON face_embeddings.face_id = faces.id
+        WHERE faces.score >= {people_db.MIN_SCORE} AND faces.pixels >= {people_db.MIN_PIXELS}
+        """
     ).fetchall()
     ids = [row[0] for row in rows]
     embeddings = np.empty((len(rows), people_db.EMBEDDING_SIZE), dtype=np.float32)
