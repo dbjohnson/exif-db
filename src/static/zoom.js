@@ -50,14 +50,16 @@ function photoZoom(viewer, image, {fullUrl, changed = () => {}}) {
     const photo = showing;
     const full = new Image();
     full.onload = () => {
-      fullLoading = false;
       if (photo === showing) {
+        fullLoading = false;
         fullLoaded = true;
         image.src = full.src;
       }
     };
     full.onerror = () => {
-      fullLoading = false;
+      if (photo === showing) {
+        fullLoading = false;
+      }
     };
     full.src = url;
   }

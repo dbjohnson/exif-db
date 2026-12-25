@@ -76,7 +76,8 @@
     const months = year && year !== UNDATED ? [...new Set(data.photos.filter(photo => yearOf(photo) === year).map(monthKey))] : [];
     element('month-filter').innerHTML = months.map(key => button(key, MONTHS[Number(key.slice(5, 7)) - 1].slice(0, 3), key === month, 'month')).join('');
     element('month-filter').hidden = !months.length;
-    element('dates').hidden = years.length < 2;
+    element('years').hidden = years.length < 2;
+    element('dates').hidden = years.length < 2 && !chosen.size;
     // on a phone the years run off the side, so the one chosen is kept in view
     const on = element('years').querySelector('[aria-pressed="true"]');
     const row = element('years');

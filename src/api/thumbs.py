@@ -74,13 +74,9 @@ def limit_size(im):
     return im
 
 
-def _is_heic(path):
-    return path.split('.')[-1].upper() == 'HEIC'
-
-
 def _decode(path, size=None):
     extension = path.split('.')[-1].upper()
-    if _is_heic(path):
+    if extension == 'HEIC':
         # libheif has already applied the rotation
         return read_heic(path)
     if extension in RAW_EXTENSIONS:

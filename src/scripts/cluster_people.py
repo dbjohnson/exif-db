@@ -29,12 +29,15 @@ def closest_faces(embeddings, links, similarity):
     For each face, which others it's most like and how much, or -1 for fewer than that many links
     """
     count = len(embeddings)
-    neighbours = np.full((count, links), -1, dtype=np.int32)
-    weights = np.zeros((count, links), dtype=np.float32)
+    width = min(links, max(count - 1, 0))
+    neighbours = np.full((count, width), -1, dtype=np.int32)
+    weights = np.zeros((count, width), dtype=np.float32)
+    if width == 0:
+        return neighbours, weights
     for start in range(0, count, BATCH):
         part = embeddings[start:start + BATCH] @ embeddings.T
         part[np.arange(len(part)), np.arange(start, start + len(part))] = -1
-        nearest = np.argpartition(-part, links, axis=1)[:, :links]
+        nearest = np.argpartition(-part, width, axis=1)[:, :width]
         values = np.take_along_axis(part, nearest, axis=1)
         keep = values >= similarity
         neighbours[start:start + len(part)] = np.where(keep, nearest, -1)

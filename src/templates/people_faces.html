@@ -137,7 +137,6 @@
 
       const encodePath = path => path.split('/').map(encodeURIComponent).join('/');
 
-      // the very copy this face was found in, so that its box needs no turning
       // this page with a face's photo open, which opens it again when loaded or shared
       function faceAddress(faceId) {
         const url = new URL(window.location.href);

@@ -218,7 +218,11 @@ def set_photos(name, ids, tagged):
 
 def _state(name):
     # what restore needs to put a tag back as it is now: its photos, or None if there's no such tag
-    return {'name': name, 'photo_ids': photo_ids(name) if exists(name) else None}
+    db = _db()
+    if db.execute('SELECT 1 FROM tags WHERE name = ?', (name,)).fetchone() is None:
+        return {'name': name, 'photo_ids': None}
+    ids = [from_db(row[0]) for row in db.execute('SELECT photo_id FROM photo_tags WHERE tag = ?', (name,))]
+    return {'name': name, 'photo_ids': ids}
 
 
 def restore(states):

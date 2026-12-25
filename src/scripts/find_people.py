@@ -5,7 +5,6 @@ is saved as it's done, and the next run carries on from there.
 
 Usage: find_people.py <queue> <people.db> <progress> <lock>
 """
-import fcntl
 import json
 import os
 import signal
@@ -13,24 +12,18 @@ import sys
 import time
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(APP_DIR, 'api'))
+import worklog
+
 # leaves the NAS's other two cores for serving pages
 THREADS = 2
 SAVE_EVERY = 5
 
 
-def save_progress(path, progress):
-    tmp = f"{path}.{os.getpid()}"
-    with open(tmp, 'w') as fh:
-        json.dump(progress, fh)
-    os.replace(tmp, path)
-
-
 def main(queue_path, database, progress_path, lock_path):
     # only one at a time; the lock goes with this process, however it ends
-    lock = open(lock_path, 'a')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock = worklog.hold_lock(lock_path)
+    if lock is None:
         return
 
     stopping = []
@@ -47,11 +40,10 @@ def main(queue_path, database, progress_path, lock_path):
         'faces': 0,
         'failed': 0
     }
-    save_progress(progress_path, progress)
+    worklog.save_json(progress_path, progress)
     # only now, so that the lock shows this is running during these slow imports
     import cv2
     # only these, as importing the api package would also start a web app
-    sys.path.insert(0, os.path.join(APP_DIR, 'api'))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import people_db
     import thumbs
@@ -76,13 +68,13 @@ def main(queue_path, database, progress_path, lock_path):
             progress['failed'] += 1
         progress['done'] += 1
         if progress['done'] % SAVE_EVERY == 0:
-            save_progress(progress_path, progress)
+            worklog.save_json(progress_path, progress)
     # whatever was found is worth grouping, even if this was stopped part way
     progress['state'] = 'grouping'
-    save_progress(progress_path, progress)
+    worklog.save_json(progress_path, progress)
     people_db.name_new_faces(connection, people_db.attach_new_faces(connection))
     progress.update(state='stopped' if stopping else 'finished', finished=int(time.time()))
-    save_progress(progress_path, progress)
+    worklog.save_json(progress_path, progress)
 
 
 if __name__ == '__main__':

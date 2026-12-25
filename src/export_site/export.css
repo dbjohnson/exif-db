@@ -145,7 +145,6 @@ button {
   color: var(--strong);
 }
 
-/* the years, kept at the top while scrolling, and scrolled sideways on a phone */
 /* the years, and the months of the one chosen, kept at the top while scrolling, each row scrolled
    sideways on a phone */
 .dates {

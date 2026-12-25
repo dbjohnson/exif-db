@@ -361,11 +361,10 @@ def photos_version():
     Changes whenever the photos to show might have, so that a page can tell without fetching them
     """
     # fingerprints decide which recent photos count as one burst
-    files = (EXIF_CSV, REVIEWS_CSV, FAVORITES_CSV, ROTATIONS_CSV, ENHANCED_CSV, DATES_CSV, DELETIONS_CSV, FINGERPRINTS_CSV)
-    stats = [os.stat(path) if os.path.exists(path) else None for path in files]
-    parts = [f"{stat.st_mtime_ns}-{stat.st_size}" if stat else '' for stat in stats]
-    parts.append(photo_tags.stamp())
-    return ':'.join(parts)
+    stamps = _file_stamps(
+        EXIF_CSV, REVIEWS_CSV, FAVORITES_CSV, ROTATIONS_CSV, ENHANCED_CSV, DATES_CSV, DELETIONS_CSV, FINGERPRINTS_CSV
+    )
+    return f"{stamps}:{photo_tags.stamp()}"
 
 
 def _file_stamps(*paths):
@@ -633,12 +632,7 @@ def hidden_photos():
     Photos someone has hidden, from the library or the review queue, newest first.  Not copies
     hidden automatically as duplicates, which the duplicates page has
     """
-    _load_log('duplicates', DUPLICATES_CSV)
-    return _library_rows(
-        "review_status = ? AND photo_id NOT IN (SELECT photo_id FROM duplicates WHERE value = ?)",
-        [REJECTED, HIDDEN_DUPLICATE],
-        hidden=True
-    )
+    return _library_rows(*hidden_filter(), hidden=True)
 
 
 def looks_by_path(paths):
@@ -757,10 +751,8 @@ def screenshots():
     Screenshots from an iPhone or iPad, newest first, which iOS marks as such.  None for an index
     from before scans read that mark, until a scan has read every photo again
     """
-    if 'Screenshot' not in tags():
-        return None
-    # a column with nothing in it yet reads as text rather than a number
-    return _library_rows("CAST(Screenshot AS VARCHAR) = '1'", [])
+    where = screenshot_filter()
+    return _library_rows(where, []) if where else None
 
 
 def dated_folders():

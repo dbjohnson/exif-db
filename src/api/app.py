@@ -767,8 +767,11 @@ def timeline_spec(filters):
         params += [filters.get('make') or None, filters.get('model') or None]
     if filters.get('day'):
         day = day_of_year(filters['day'])
-        where.append(exif.ON_DAY_FILTER if day else 'false')
-        params.append(f"{day:%m:%d}" if day else None)
+        if day:
+            where.append(exif.ON_DAY_FILTER)
+            params.append(f"{day:%m:%d}")
+        else:
+            where.append('false')
     folder = filters.get('folder')
     if folder == 'favorites':
         where.append('favorite')
@@ -2593,8 +2596,6 @@ def kiosk_photos(min_pics):
     recent_ids = {pic['photo_id'] for pic in recent}
     pics = []
     offs = 0
-    # search up to +/- 10 days for images until we get to the minimum
-    # number requested
     while len(pics) < min_pics and offs < (10 if fill_in else 1):
         for sign in (-1, 1) if offs else (1,):
             dt = date + datetime.timedelta(days=offs * sign)
@@ -2643,8 +2644,8 @@ async def _kiosk(request: Request, refresh_secs: int = 300, min_pics: int = 20):
     )
 
 
-@app.get("/")
-async def _index(request: Request, response_class=HTMLResponse):
+@app.get("/", response_class=HTMLResponse)
+async def _index(request: Request):
     # relative, since behind the proxy this app sees http and an absolute url would say so
     return RedirectResponse(url='/library')
 

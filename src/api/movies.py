@@ -99,7 +99,12 @@ def _when(row):
         return recorded, 'time', title
     match = LIBRARY_FOLDER_DATE.match(row['SourceFile'])
     if match:
-        return datetime.datetime(int(match[1]), int(match[2] or 1), 1), 'month', title
+        try:
+            date = datetime.datetime(int(match[1]), int(match[2] or 1), 1)
+        except ValueError:
+            date = None
+        if date and date.year >= EARLIEST_YEAR:
+            return date, 'month', title
     return None, 'month', title
 
 

@@ -371,7 +371,6 @@
           clearTimeout(timeoutId);
           timeoutId = undefined;
         }
-        // reload after defined interval
         if (!paused) {
           timeoutId = setTimeout(refreshImage, {{ refresh_secs * 1000 }});
         }
@@ -454,16 +453,13 @@
         if (preloads.get(image)?.failed) {
           preloads.delete(image);
         }
-        // When it's ready, swap it in
         preload(image).ready.then(() => {
           if (thisLoad !== latestLoad) {
             return;
           }
           failedLoads = 0;
-          // fade transition
           let im = document.getElementById("img");
           im.classList.add("hidden");
-          // fade back in after transition time
           setTimeout(() => {
             if (thisLoad !== latestLoad) {
               im.classList.remove("hidden");
@@ -520,7 +516,6 @@
       // for when loading a page fails anyway, like the frame starting up before the NAS
       navigator.serviceWorker?.register('/kiosk-sw.js').catch(console.log);
 
-      // Load the image once on page load
       if (images.length) {
         refreshImage();
       } else if (backgrounds.length) {

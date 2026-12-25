@@ -235,10 +235,6 @@ def _folder_name(folder):
     return name if re.search(r'[^\W\d_]', name) else None
 
 
-def _entry_key(kind, *parts):
-    return kind, '|'.join(parts)
-
-
 def _index():
     """
     Every place and named folder, with how many photos and movies it has

@@ -234,8 +234,11 @@ function decide(url, body, message) {
     },
     error => {
       console.log(error);
-      undoable.splice(undoable.indexOf(entry), 1);
-      putBack(entry);
+      const at = undoable.indexOf(entry);
+      if (at >= 0) {
+        undoable.splice(at, 1);
+        putBack(entry);
+      }
       showToast(`Couldn't save: ${error.message}`);
     }
   );

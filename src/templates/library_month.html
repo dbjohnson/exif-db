@@ -312,7 +312,9 @@
         content.append(...added.map(renderGroup));
         // the viewer goes on to whatever's loaded now
         if (current) {
-          current = monthPhotos.get(current.month)?.find(photo => photo.id === current.id) || current;
+          current = photos.find(photo => photo.id === current.id)
+            || monthPhotos.get(current.month)?.find(photo => photo.id === current.id)
+            || current;
           renderViewerDetails();
         }
         requestAnimationFrame(renderCount);
@@ -413,9 +415,6 @@
         }
         renderCount();
       }
-
-      // ---- narrowing the library to a tag or person and a place, which loads it again
-
 
       function startTimeline() {
         const placeInput = document.getElementById('filter-place');
@@ -863,7 +862,7 @@
           if (isCurrent()) {
             image.hidden = true;
             missing.hidden = false;
-            missing.textContent = `No preview: ${url === rawUrl(photo) ? photo.raw.split('/').pop() : fileName(photo)}`;
+            missing.textContent = `No preview: ${photo.raw && url === rawUrl(photo) ? photo.raw.split('/').pop() : fileName(photo)}`;
           }
         };
         large.src = url;
@@ -1506,6 +1505,9 @@
       }
 
       function step(direction) {
+        if (!current) {
+          return;
+        }
         const list = shown();
         const next = list[list.indexOf(current) + direction];
         if (next) {
@@ -1513,11 +1515,12 @@
           return;
         }
         // the month along from this one may not have loaded yet
+        const from = current;
         const months = timeline.months;
         const neighbour = months[months.findIndex(month => month.key === current.month) + direction];
         if (neighbour && !monthPhotos.has(neighbour.key)) {
           timeline.ensure(neighbour.key).then(() => {
-            if (monthPhotos.has(neighbour.key)) {
+            if (current === from && monthPhotos.has(neighbour.key)) {
               step(direction);
             }
           });
@@ -2130,8 +2133,6 @@
     </div>
     <div id="select-bar" class="select-bar" hidden>
       <span id="select-count"></span>
-      {% if not photos %}
-      {% endif %}
       <button onclick="selectEverything()" title="Select all" aria-label="Select all"><i class="fa fa-th" aria-hidden="true"></i></button>
       <span class="select-actions">
         {% if folder == 'trash' %}

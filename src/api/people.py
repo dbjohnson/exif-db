@@ -443,9 +443,7 @@ def _suggestions_for(rows, limit=3, min_similarity=0.15):
             found[fid] = []
             continue
         sims = proto_matrix @ (vec / length)
-        excluded = (in_photo - ({current_name} if current_name else set())) | refused.get(fid, set())
-        if current_name:
-            excluded = excluded | {current_name}
+        excluded = in_photo | refused.get(fid, set())
         best = {}
         for name, score in zip(proto_names, sims):
             if name in excluded:
@@ -841,9 +839,12 @@ def _closest_named(part, embeddings, photos, named):
     similar = embeddings[part] @ embeddings[named].T
     # the face itself is in its own photo, and nobody is in a photo twice
     similar[photos[part][:, None] == photos[named]] = -1
-    neighbours = min(DOUBT_NEIGHBOURS, len(named) - 1)
-    closest = np.argpartition(-similar, neighbours, axis=1)[:, :neighbours]
-    weights = np.take_along_axis(similar, closest, axis=1)
+    if len(named) <= DOUBT_NEIGHBOURS:
+        closest = np.broadcast_to(np.arange(len(named)), similar.shape)
+        weights = similar.copy()
+    else:
+        closest = np.argpartition(-similar, DOUBT_NEIGHBOURS, axis=1)[:, :DOUBT_NEIGHBOURS]
+        weights = np.take_along_axis(similar, closest, axis=1)
     weights[weights < SUGGEST_SIMILARITY] = 0
     return named[closest], weights
 
@@ -964,9 +965,11 @@ def doubtful_faces(name):
     look like
     """
     entry = _comparison(DOUBTS, name, _compare_with_everyone)
+    working = entry['working']
+    failed = entry['failed']
     settled = {row[0] for row in _db().execute('SELECT face_id FROM checked_faces')}
     faces = [face for face in entry['faces'] if face['id'] not in settled]
-    return {'working': entry['working'], 'failed': entry['failed'], 'faces': _biggest_rows_first(faces)}
+    return {'working': working, 'failed': failed, 'faces': _biggest_rows_first(faces)}
 
 
 def faces_like(name):
@@ -975,11 +978,13 @@ def faces_like(name):
     they're called now, with those without a name first
     """
     entry = _comparison(LIKE, name, _faces_like)
+    working = entry['working']
+    failed = entry['failed']
     db = _db()
     settled = {row[0] for row in db.execute('SELECT face_id FROM checked_faces')}
     settled.update(row[0] for row in db.execute('SELECT face_id FROM not_person WHERE name = ?', (name,)))
     faces = [face for face in entry['faces'] if face['id'] not in settled]
-    return {'working': entry['working'], 'failed': entry['failed'], 'faces': _biggest_rows_first(faces)}
+    return {'working': working, 'failed': failed, 'faces': _biggest_rows_first(faces)}
 
 
 def comparison_working(kind, name):

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 from api.progress import remaining_secs
 
@@ -57,20 +58,25 @@ class Job:
         arguments, and where to report progress and hold its lock.  Returns False if it's
         already running
         """
-        if self.running():
-            return False
-        tmp = f"{self.queue}.{os.getpid()}"
-        with open(tmp, 'w') as fh:
-            for item in items:
-                fh.write(json.dumps(item) + '\n')
-        # whole, since with multiple workers another request can be starting this too
-        os.replace(tmp, self.queue)
-        proc = subprocess.Popen(
-            [sys.executable, self.worker, self.queue, *args, self.progress_path, self.lock],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True
-        )
+        with open(f"{self.lock}.start", 'a') as start_lock:
+            fcntl.flock(start_lock, fcntl.LOCK_EX)
+            if self.running():
+                return False
+            tmp = f"{self.queue}.{os.getpid()}.{threading.get_ident()}"
+            with open(tmp, 'w') as fh:
+                for item in items:
+                    fh.write(json.dumps(item) + '\n')
+            os.replace(tmp, self.queue)
+            proc = subprocess.Popen(
+                [sys.executable, self.worker, self.queue, *args, self.progress_path, self.lock],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True
+            )
+            # wait for the worker to take its lock before letting another start() check running()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and not self.running() and proc.poll() is None:
+                time.sleep(0.01)
         # reap the process when it exits
         threading.Thread(target=proc.wait, daemon=True).start()
         return True

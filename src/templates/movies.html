@@ -125,15 +125,6 @@
         return hours ? `${hours}:${pad(minutes)}:${pad(total % 60)}` : `${minutes}:${pad(total % 60)}`;
       }
 
-      function formatLength(seconds) {
-        const hours = Math.floor(seconds / 3600);
-        const minutes = Math.round((seconds % 3600) / 60);
-        if (hours) {
-          return `${hours.toLocaleString()} hr${minutes ? ` ${minutes} min` : ''}`;
-        }
-        return minutes ? `${minutes} min` : `${Math.round(seconds)} sec`;
-      }
-
       function organize() {
         months = new Map();
         clips.forEach((clip, index) => {
@@ -611,7 +602,8 @@
           return {index, offset: saved.offset || 0};
         }
         // the latest month has the movies that haven't been seen yet
-        return {index: months.get(monthKeys.filter(key => key !== UNDATED).pop() ?? monthKeys[0]).first, offset: 0};
+        const key = monthKeys.filter(key => key !== UNDATED).pop() ?? monthKeys[0];
+        return {index: key ? months.get(key).first : -1, offset: 0};
       }
 
       // ---- controls
@@ -713,11 +705,16 @@
         }
       }
 
-      function returned() {
+      function returned(clip) {
         renderRemaining();
         byId('player').hidden = false;
         byId('empty').hidden = true;
-        renderClip();
+        if (current < 0 || gone(clips[current])) {
+          const index = clip ? clips.indexOf(clip) : usable(0, 1);
+          start(index >= 0 ? index : usable(0, 1), 0, false);
+        } else {
+          renderClip();
+        }
       }
 
       // gone straight away, so that watching carries on while the NAS catches up
@@ -730,7 +727,7 @@
             try {
               await undo(result);
               clip[flag] = false;
-              returned();
+              returned(clip);
             } catch (error) {
               console.log(error);
               showToast(`Couldn't undo: ${error.message}`);
@@ -739,7 +736,7 @@
         } catch (error) {
           console.log(error);
           clip[flag] = false;
-          returned();
+          returned(clip);
           showToast(`${failure}: ${error.message}`);
         }
       }
@@ -815,7 +812,7 @@
         try {
           await postJson('/api/movies/hidden', {id: clip.id, hidden: false});
           clip.hidden = false;
-          returned();
+          returned(clip);
           showToast('Video back in the stream');
         } catch (error) {
           console.log(error);
@@ -1230,7 +1227,12 @@
         restoreSound();
         setUpControls();
         const {index, offset} = restoredPosition();
-        start(index, offset, false);
+        if (index >= 0) {
+          start(index, offset, false);
+        } else {
+          byId('player').hidden = true;
+          byId('empty').hidden = false;
+        }
         renderHidden();
       });
     </script>

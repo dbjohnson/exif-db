@@ -324,10 +324,6 @@ button:disabled {
   font-size: 12px;
 }
 
-.side-undated[hidden] {
-  display: none;
-}
-
 .side-undated[aria-current] {
   background: var(--selected);
   color: var(--text-strong);
@@ -372,7 +368,8 @@ button:disabled {
   text-decoration: none;
 }
 
-.side-years button {
+.side-years button,
+.side-months button {
   padding: 4px 0;
   border: none;
   border-radius: var(--radius);
@@ -402,10 +399,6 @@ button:disabled {
   color: var(--muted);
 }
 
-.side-list button[hidden] {
-  display: none;
-}
-
 /* the long list of people scrolls by itself */
 .side-list {
   max-height: 40vh;
@@ -419,15 +412,6 @@ button:disabled {
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
   margin-top: 6px;
-}
-
-.side-months button {
-  padding: 4px 0;
-  border: none;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text);
-  font-size: 12px;
 }
 
 .side-months button:disabled {
@@ -494,11 +478,6 @@ button:disabled {
   min-height: calc(100vh - var(--header-height, 100px));
 }
 
-.timeline-month[hidden],
-.timeline-year[hidden] {
-  display: none;
-}
-
 .movie-tags {
   padding: 0 var(--page-margin);
 }
@@ -506,10 +485,6 @@ button:disabled {
 .date-jump {
   display: inline-flex;
   gap: 4px;
-}
-
-.date-jump select[hidden] {
-  display: none;
 }
 
 /* everything on one row, which on a narrow screen scrolls sideways rather than taking more */

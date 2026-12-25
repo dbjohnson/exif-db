@@ -441,20 +441,12 @@ def _near(path):
     return {paths[other]: int(distance[other]) for other in close if other != place}
 
 
-def _pixels(photo):
-    return (photo['width'] or 0) * (photo['height'] or 0)
-
-
 def _best_of(photos, details):
     # which copy to keep, as the duplicate check would choose, going by pixels for any it didn't group
     if not all(photo['id'] in details for photo in photos):
-        most = max(_pixels(photo) for photo in photos) or 1
-        details = {photo['id']: (_pixels(photo) / most) ** 0.5 for photo in photos}
+        most = max(copies._pixels(photo) for photo in photos) or 1
+        details = {photo['id']: (copies._pixels(photo) / most) ** 0.5 for photo in photos}
     return copies.best_copy(photos, details)
-
-
-def _better(a, b, details):
-    return _best_of([a, b], details)
 
 
 def _described(photo, cameras):
@@ -492,7 +484,7 @@ def candidates(photo_id):
         verdict = pairs.get(tuple(sorted((photo['path'], other['path']))))
         if copies.full_size_export(photo, other):
             verdict = copies.EXPORT
-        better = _better(photo, other, details)
+        better = _best_of([photo, other], details)
         shown.append({
             **_described(other, cameras),
             'verdict': verdict,

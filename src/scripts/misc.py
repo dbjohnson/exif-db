@@ -10,7 +10,6 @@ def find_dupes():
     counts = df['FileSize'].value_counts()
     df = df[df['FileSize'].isin(counts[counts > 1].index)]
 
-    # now, check the MD5 of possible dupes
     df = df.assign(
         md5=df['SourceFile'].map(lambda p: check_output(["md5sum", p]).split()[0].decode())
     )
@@ -31,7 +30,7 @@ def migration_plan():
     df = dataframe()
     df = df[df['FileType'].isin(('CR2', 'ARW'))]
     df = df.assign(date=df['DateTimeOriginal'].map(exif_date_to_datetime))
-    df = df.assign(
+    return df.assign(
         destination=df.apply(
             lambda row: f"{row['date'].year}/{row['date'].month:02d}/{row['SourceFile'].split('/')[-1]}",
             axis=1
