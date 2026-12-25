@@ -9,15 +9,17 @@ Needs numpy, onnxruntime and opencv-python-headless, and the models unpacked som
 Usage: scan_people_remote.py <app url> <people.db> <models folder> [--processes 4] [--threads 2]
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 import json
 import multiprocessing
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 
 import cv2
 import numpy as np
@@ -35,12 +37,54 @@ _model = None
 _app = None
 
 
+_conn_local = threading.local()
+
+
+def _get_connection(app):
+    parsed = urllib.parse.urlsplit(app)
+    key = (parsed.scheme, parsed.hostname, parsed.port)
+    conn = getattr(_conn_local, "conn", None)
+    if conn is not None and getattr(_conn_local, "key", None) == key:
+        return conn, parsed.path.rstrip("/")
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn = cls(parsed.hostname, parsed.port, timeout=TIMEOUT_SECS)
+    _conn_local.conn = conn
+    _conn_local.key = key
+    return conn, parsed.path.rstrip("/")
+
+
+def _reset_connection():
+    conn = getattr(_conn_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _conn_local.conn = None
+
+
 def fetch(app, path):
     for attempt in range(ATTEMPTS):
         try:
-            with urllib.request.urlopen(app + path, timeout=TIMEOUT_SECS) as response:
-                return response.read()
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            conn, prefix = _get_connection(app)
+            conn.request("GET", prefix + path, headers={"Connection": "keep-alive"})
+            response = conn.getresponse()
+            body = response.read()
+            if response.status >= 400:
+                err = urllib.error.HTTPError(
+                    app + path, response.status, response.reason, response.headers, None
+                )
+                if response.status < 500:
+                    raise err
+                raise err
+            return body
+        except (http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+            _reset_connection()
             # a photo that's gone or can't be decoded won't change by asking again
             if isinstance(error, urllib.error.HTTPError) and error.code < 500:
                 raise
@@ -56,11 +100,12 @@ def photos_with_faces(app):
     page = fetch(app, '/library?with_faces=true').decode()
     urls = sorted(set(re.findall(r'href="(/library/[^"]+)"', page)))
     found = {}
-    for url in urls:
-        html = fetch(app, url).decode()
-        match = re.search(r'const PHOTOS = (.*);\n', html)
-        for photo in json.loads(match[1]) if match else []:
-            found[photo['id']] = {'id': photo['id'], 'path': photo['path'], 'rotation': photo['rotation']}
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(urls)))) as pool:
+        for html_bytes in pool.map(lambda url: fetch(app, url), urls):
+            html = html_bytes.decode()
+            match = re.search(r'const PHOTOS = (.*);\n', html)
+            for photo in json.loads(match[1]) if match else []:
+                found[photo['id']] = {'id': photo['id'], 'path': photo['path'], 'rotation': photo['rotation']}
     return list(found.values())
 
 
